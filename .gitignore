@@ -1,4 +1,14 @@
-# Build outputs
+# Node and frontend build outputs
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Rust and Tauri build outputs
+src-tauri/target/
+src-tauri/gen/
+
+# Legacy WPF build outputs
 **/bin/
 **/obj/
 .vs/
