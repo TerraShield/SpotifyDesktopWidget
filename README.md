@@ -1,47 +1,87 @@
 # SpotifyDesktopWidget
 
-Application Windows de bureau, autonome de Seelen UI, destinée à afficher et contrôler Spotify depuis un widget toujours accessible.
+Widget Windows 11 composé de deux panneaux adaptatifs : télécommande Spotify Connect et paroles avec romanisation.
 
-## Objectifs
+Le dépôt conserve l'ancien prototype WPF sur `main`. Le développement Tauri/Rust se fait sur la branche `feature/tauri-foundation`.
 
-- Connexion au compte Spotify via OAuth (sans stocker le mot de passe).
-- Affichage de la bibliothèque : playlists, albums et titres enregistrés.
-- Affichage du morceau en cours et commandes de lecture.
-- Recherche automatique de paroles à partir du titre et de l'artiste.
-- Affichage des paroles avec attribution et lien vers leur source, dans le respect des licences et conditions des fournisseurs.
-- Fenêtre compacte, déplaçable et personnalisable.
+## Stack
 
-## Architecture envisagée
+- Tauri 2 + Rust stable (backend natif)
+- React + TypeScript strict + Vite
+- SQLite prévu pour le cache local
+- Vitest et tests Rust
+- Installateur Windows NSIS
 
-- **Hôte Windows :** C# / .NET (WPF au démarrage).
-- **Interface :** HTML / CSS / JavaScript intégrable ensuite avec WebView2 si cela apporte un réel bénéfice.
-- **Spotify :** Web API officielle et OAuth Authorization Code avec PKCE.
-- **Paroles :** fournisseur(s) tiers à sélectionner après vérification de leurs API, licences et conditions d'utilisation.
+## État actuel
 
-La lecture et le contrôle Spotify dépendront des capacités actuellement autorisées par Spotify et, pour certaines fonctions, d'un abonnement Premium.
+Le jalon 1 pose le socle Tauri et une première fenêtre sans bordure. Le menu de zone de notification permet d'afficher, masquer ou quitter l'application. La fermeture de la fenêtre masque l'application dans le tray.
 
-## État du projet
+**Non implémenté à ce stade :** intégration Spotify, OAuth, persistance de la position, lancement automatique Windows et hébergement dans la couche du bureau.
 
-Le dépôt contient le squelette initial de l'application. Les prochaines étapes sont :
-1. Créer et lancer la fenêtre Windows minimale.
-2. Concevoir l'interface du widget.
-3. Mettre en place l'authentification Spotify (PKCE).
-4. Lire les playlists et l'état de lecture.
-5. Ajouter la recherche de paroles via une source compatible.
+Le comportement demandé avec `Win + D` est un point de validation natif séparé. Le statut affiché par le prototype reste volontairement `not-integrated` tant qu'un test sur Windows 11 n'a pas validé la technique avec Explorer.
 
-## Prérequis de développement
+## Prérequis Windows 11
 
-- Windows 10/11
-- .NET 8 SDK ou version ultérieure compatible
-- Visual Studio 2022 ou Visual Studio Code (facultatif, mais pratique)
+1. Installer Node.js LTS et npm.
+2. Installer Rust via rustup et choisir la toolchain `stable-x86_64-pc-windows-msvc`.
+3. Installer Visual Studio 2022 Build Tools avec la charge de travail **Développement Desktop en C++**.
+4. Vérifier la présence de Microsoft Edge WebView2 Runtime (normalement présent sur Windows 11).
 
-## Lancement
+Documentation officielle : https://v2.tauri.app/start/prerequisites/
 
-Depuis le dossier du projet :
+Vérifier les installations dans PowerShell :
 
 ```powershell
-dotnet restore .\src\SpotifyDesktopWidget\SpotifyDesktopWidget.csproj
-dotnet run --project .\src\SpotifyDesktopWidget\SpotifyDesktopWidget.csproj
+node --version
+npm --version
+rustc --version
+cargo --version
 ```
 
-Aucun identifiant Spotify ni secret ne doit être ajouté au dépôt. Les secrets et jetons d'accès devront rester dans le stockage local sécurisé de Windows.
+## Lancement en développement
+
+Depuis la racine du dépôt :
+
+```powershell
+npm install
+npm run tauri:dev
+```
+
+Compilation du frontend et tests :
+
+```powershell
+npm run build
+npm test
+```
+
+## Générer l'installeur
+
+Sur Windows 11 :
+
+```powershell
+npm run tauri:build
+```
+
+L'installeur NSIS sera généré sous `src-tauri/target/release/bundle/nsis/`.
+
+## Configuration Spotify (à venir)
+
+Le fichier `.env.example` documente les variables locales prévues. Aucun Client ID réel, token ou secret ne doit être commité. Le flux OAuth PKCE sera exécuté côté Rust ; aucun client secret ne sera intégré à l'application.
+
+## Sécurité et conformité
+
+- Les secrets et jetons ne doivent jamais être journalisés.
+- Les appels Spotify utiliseront uniquement les endpoints documentés et autorisés.
+- Les paroles seront obtenues auprès de fournisseurs disposant d'une API et de conditions compatibles.
+- L'affichage synchronisé pendant la lecture Spotify reste soumis à une vérification de conformité avec les règles Spotify.
+
+## Arborescence
+
+```text
+src/                 React + TypeScript
+src-tauri/           Application native Rust/Tauri
+src-tauri/capabilities/ Permissions frontend minimales
+src-tauri/src/       Commandes et cycle de vie Windows
+tests/               Tests unitaires et intégration (à compléter)
+src/SpotifyDesktopWidget/ Ancien prototype WPF conservé sur main
+```
