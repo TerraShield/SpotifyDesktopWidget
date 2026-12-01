@@ -1,4 +1,5 @@
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     Manager,
@@ -32,6 +33,35 @@ fn show_window(app: tauri::AppHandle) -> Result<(), String> {
     window.set_focus().map_err(|error| error.to_string())
 }
 
+fn tray_icon() -> Image<'static> {
+    let mut rgba = vec![0_u8; 16 * 16 * 4];
+
+    for y in 0..16 {
+        for x in 0..16 {
+            let dx = x as i32 - 7;
+            let dy = y as i32 - 7;
+            let in_disc = dx * dx + dy * dy <= 49;
+            let note_stem = (x == 9 && (3..=10).contains(&y))
+                || (x == 8 && y == 10)
+                || (x == 10 && y == 3)
+                || (x == 11 && y == 4);
+            let note_head = (x == 6 && y == 11) || (x == 7 && y == 10);
+
+            if in_disc {
+                let offset = (y * 16 + x) * 4;
+                let pixel = if note_stem || note_head {
+                    [17, 18, 20, 255]
+                } else {
+                    [182, 242, 197, 255]
+                };
+                rgba[offset..offset + 4].copy_from_slice(&pixel);
+            }
+        }
+    }
+
+    Image::new_owned(rgba, 16, 16)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -47,6 +77,8 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&show_item, &hide_item, &quit_item])?;
 
             TrayIconBuilder::new()
+                .icon(tray_icon())
+                .tooltip("Spotify Desktop Widget")
                 .menu(&menu)
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id().as_ref() {
