@@ -129,7 +129,7 @@ impl CredentialStore {
         }
     }
 
-    fn is_available() -> bool {
+    fn is_available(&self) -> bool {
         Self::entry().is_ok()
     }
 }
