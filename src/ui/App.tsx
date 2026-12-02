@@ -2,10 +2,33 @@ import { useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 
+type IntegrationStatus = "not_implemented" | "not_configured" | "ready";
+
+type BackendStatus = {
+  version: string;
+  uptimeSeconds: number;
+  spotifyAuth: IntegrationStatus;
+  playback: IntegrationStatus;
+  lyrics: IntegrationStatus;
+  secureStorage: IntegrationStatus;
+};
+
 type RuntimeInfo = {
   appVersion: string;
   desktopLayer: string;
+  backend: BackendStatus;
 };
+
+function formatStatus(status: IntegrationStatus): string {
+  switch (status) {
+    case "ready":
+      return "Prêt";
+    case "not_configured":
+      return "Non configuré";
+    case "not_implemented":
+      return "À implémenter";
+  }
+}
 
 function App() {
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo | null>(null);
@@ -13,11 +36,12 @@ function App() {
 
   async function inspectRuntime() {
     try {
-      const [appVersion, desktopLayer] = await Promise.all([
+      const [appVersion, desktopLayer, backend] = await Promise.all([
         getVersion(),
-        invoke<string>("desktop_layer_status")
+        invoke<string>("desktop_layer_status"),
+        invoke<BackendStatus>("backend_status")
       ]);
-      setRuntimeInfo({ appVersion, desktopLayer });
+      setRuntimeInfo({ appVersion, desktopLayer, backend });
       setRuntimeError(null);
     } catch (error) {
       setRuntimeError(String(error));
@@ -38,11 +62,11 @@ function App() {
       </header>
 
       <section className="welcome">
-        <div className="eyebrow">JALON 1 · SOCLE WINDOWS</div>
+        <div className="eyebrow">JALON 2 · FONDATION BACKEND</div>
         <h1>Ton espace musical.</h1>
         <p className="subtitle">
-          Le lecteur et les paroles prendront place ici. Pour le moment, on valide
-          d’abord le comportement natif de la fenêtre.
+          Le socle Rust est en place. Les prochaines étapes connecteront Spotify,
+          les paroles et le stockage sécurisé.
         </p>
 
         <div className="panel-preview">
@@ -64,12 +88,19 @@ function App() {
 
         <div className="status-area">
           <button className="secondary-button" onClick={inspectRuntime}>
-            Vérifier le runtime
+            Vérifier le backend
           </button>
           {runtimeInfo && (
-            <p className="runtime-info">
-              Tauri {runtimeInfo.appVersion} · Bureau Windows : {runtimeInfo.desktopLayer}
-            </p>
+            <div className="runtime-info">
+              <p>
+                Tauri {runtimeInfo.appVersion} · Backend Rust {runtimeInfo.backend.version}
+              </p>
+              <p>Bureau Windows : {runtimeInfo.desktopLayer}</p>
+              <p>OAuth Spotify : {formatStatus(runtimeInfo.backend.spotifyAuth)}</p>
+              <p>Lecture : {formatStatus(runtimeInfo.backend.playback)}</p>
+              <p>Paroles : {formatStatus(runtimeInfo.backend.lyrics)}</p>
+              <p>Stockage sécurisé : {formatStatus(runtimeInfo.backend.secureStorage)}</p>
+            </div>
           )}
           {runtimeError && <p className="runtime-error">{runtimeError}</p>}
         </div>
@@ -77,7 +108,7 @@ function App() {
 
       <footer>
         <span>NON CONNECTÉ</span>
-        <span>Prototype de fenêtre</span>
+        <span>Fondation backend Rust</span>
       </footer>
     </main>
   );
