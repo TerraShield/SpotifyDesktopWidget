@@ -140,8 +140,8 @@ impl Default for CredentialStore {
     }
 }
 
-pub fn status() -> IntegrationStatus {
-    if cfg!(windows) && CredentialStore::is_available() {
+pub fn status(store: &CredentialStore) -> IntegrationStatus {
+    if cfg!(windows) && store.is_available() {
         IntegrationStatus::Ready
     } else {
         IntegrationStatus::Unavailable
