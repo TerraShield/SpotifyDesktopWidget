@@ -2,13 +2,13 @@ use std::{error::Error, fmt};
 
 /// Common error type for backend services.
 ///
-/// Commands should convert these errors into safe user-facing messages. Never
-/// include OAuth tokens, authorization headers, or other secrets in messages.
+/// Error messages are deliberately static: they must never contain OAuth
+/// tokens, authorization headers, or other sensitive values.
 #[derive(Debug)]
 pub enum BackendError {
     NotImplemented(&'static str),
     InvalidInput(&'static str),
-    OperationFailed(String),
+    OperationFailed(&'static str),
 }
 
 impl fmt::Display for BackendError {
