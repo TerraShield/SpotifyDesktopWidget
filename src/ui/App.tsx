@@ -2,7 +2,7 @@ import { useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 
-type IntegrationStatus = "not_implemented" | "not_configured" | "ready";
+type IntegrationStatus = "not_implemented" | "not_configured" | "ready" | "unavailable";
 
 type BackendStatus = {
   version: string;
@@ -25,6 +25,8 @@ function formatStatus(status: IntegrationStatus): string {
       return "Prêt";
     case "not_configured":
       return "Non configuré";
+    case "unavailable":
+      return "Indisponible";
     case "not_implemented":
       return "À implémenter";
   }
@@ -62,11 +64,11 @@ function App() {
       </header>
 
       <section className="welcome">
-        <div className="eyebrow">JALON 2 · FONDATION BACKEND</div>
+        <div className="eyebrow">JALON 2 · STOCKAGE SÉCURISÉ</div>
         <h1>Ton espace musical.</h1>
         <p className="subtitle">
-          Le socle Rust est en place. Les prochaines étapes connecteront Spotify,
-          les paroles et le stockage sécurisé.
+          Le backend prépare le stockage des identifiants Spotify dans le gestionnaire
+          d’identifiants Windows. Les secrets restent exclusivement côté Rust.
         </p>
 
         <div className="panel-preview">
@@ -99,7 +101,7 @@ function App() {
               <p>OAuth Spotify : {formatStatus(runtimeInfo.backend.spotifyAuth)}</p>
               <p>Lecture : {formatStatus(runtimeInfo.backend.playback)}</p>
               <p>Paroles : {formatStatus(runtimeInfo.backend.lyrics)}</p>
-              <p>Stockage sécurisé : {formatStatus(runtimeInfo.backend.secureStorage)}</p>
+              <p>Gestionnaire d’identifiants : {formatStatus(runtimeInfo.backend.secureStorage)}</p>
             </div>
           )}
           {runtimeError && <p className="runtime-error">{runtimeError}</p>}
@@ -108,7 +110,7 @@ function App() {
 
       <footer>
         <span>NON CONNECTÉ</span>
-        <span>Fondation backend Rust</span>
+        <span>Stockage sécurisé Windows</span>
       </footer>
     </main>
   );
