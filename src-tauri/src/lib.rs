@@ -1,8 +1,11 @@
+mod backend;
+
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     Manager,
+    State,
     WindowEvent,
 };
 
@@ -11,6 +14,11 @@ fn desktop_layer_status() -> &'static str {
     // The Windows desktop-host integration is intentionally not enabled yet.
     // It must pass an Explorer/Win+D prototype before the window is re-parented.
     "not-integrated"
+}
+
+#[tauri::command]
+fn backend_status(state: State<'_, backend::AppState>) -> backend::BackendStatus {
+    state.status()
 }
 
 #[tauri::command]
@@ -64,8 +72,10 @@ fn tray_icon() -> Image<'static> {
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(backend::AppState::new())
         .invoke_handler(tauri::generate_handler![
             desktop_layer_status,
+            backend_status,
             minimize_window,
             hide_window,
             show_window
