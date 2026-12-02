@@ -5,6 +5,7 @@ on:
     branches:
       - feature/tauri-foundation
       - feature/rust-backend-foundation
+      - feature/windows-secure-storage
   pull_request:
     branches:
       - main
