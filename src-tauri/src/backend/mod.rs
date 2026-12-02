@@ -47,7 +47,7 @@ impl AppState {
             spotify_auth: spotify::auth_status(),
             playback: spotify::playback_status(),
             lyrics: lyrics::status(),
-            secure_storage: storage::status(),
+            secure_storage: storage::status(&self.credential_store),
         }
     }
 }
