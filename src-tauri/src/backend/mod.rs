@@ -12,6 +12,7 @@ pub enum IntegrationStatus {
     NotImplemented,
     NotConfigured,
     Ready,
+    Unavailable,
 }
 
 #[derive(Debug, Serialize)]
@@ -26,17 +27,16 @@ pub struct BackendStatus {
 }
 
 /// Shared state owned by the Tauri application.
-///
-/// Services will be added here as they are implemented. Keeping one managed
-/// state object avoids creating independent, unsynchronised service instances.
 pub struct AppState {
     started_at: Instant,
+    pub(crate) credential_store: storage::CredentialStore,
 }
 
 impl AppState {
     pub fn new() -> Self {
         Self {
             started_at: Instant::now(),
+            credential_store: storage::CredentialStore::new(),
         }
     }
 
@@ -63,13 +63,16 @@ mod tests {
     use super::{AppState, IntegrationStatus};
 
     #[test]
-    fn status_reports_unimplemented_integrations_explicitly() {
+    fn status_reports_current_integration_states() {
         let status = AppState::new().status();
 
         assert_eq!(status.version, env!("CARGO_PKG_VERSION"));
         assert!(matches!(status.spotify_auth, IntegrationStatus::NotConfigured));
         assert!(matches!(status.playback, IntegrationStatus::NotImplemented));
         assert!(matches!(status.lyrics, IntegrationStatus::NotImplemented));
-        assert!(matches!(status.secure_storage, IntegrationStatus::NotImplemented));
+        assert!(matches!(
+            status.secure_storage,
+            IntegrationStatus::Ready | IntegrationStatus::Unavailable
+        ));
     }
 }
