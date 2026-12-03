@@ -48,8 +48,12 @@ impl StoredTokens {
     }
 
     pub(crate) fn expires_soon(&self, margin_seconds: u64) -> bool {
+        self.expires_soon_at(unix_timestamp().unwrap_or(u64::MAX), margin_seconds)
+    }
+
+    pub(crate) fn expires_soon_at(&self, now: u64, margin_seconds: u64) -> bool {
         match self.expires_at_unix {
-            Some(expiry) => expiry <= unix_timestamp().unwrap_or(u64::MAX).saturating_add(margin_seconds),
+            Some(expiry) => expiry <= now.saturating_add(margin_seconds),
             // Legacy credentials have no known expiry, so refresh them once.
             None => true,
         }
@@ -185,6 +189,16 @@ mod tests {
         assert_eq!(decoded.access_token(), "access-value");
         assert_eq!(decoded.refresh_token(), "refresh-value");
         assert!(!decoded.expires_soon(60));
+    }
+
+    #[test]
+    fn expiry_can_be_simulated_without_waiting_for_real_time() {
+        let tokens = StoredTokens::new("access-value".into(), "refresh-value".into(), 3600).unwrap();
+        let now = super::unix_timestamp().unwrap();
+
+        assert!(!tokens.expires_soon_at(now, 60));
+        assert!(tokens.expires_soon_at(now + 3540, 60));
+        assert!(tokens.expires_soon_at(now + 3600, 60));
     }
 
     #[test]
