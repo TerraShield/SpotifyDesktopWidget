@@ -175,9 +175,11 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
     let token_result = exchange_code(&callback, &verifier);
     verifier.zeroize();
     let mut tokens = token_result?;
+    let refresh_token = tokens.refresh_token.take()
+        .ok_or_else(|| "Spotify n'a pas fourni de jeton de renouvellement.".to_string())?;
     let stored = StoredTokens::new(
         std::mem::take(&mut tokens.access_token),
-        std::mem::take(&mut tokens.refresh_token),
+        refresh_token,
     ).map_err(|_| "Les jetons reçus de Spotify sont invalides.".to_string())?;
     store.save_tokens(&stored).map_err(|_| "Impossible d'enregistrer les jetons dans le Gestionnaire d'identifiants Windows.".to_string())
 }
