@@ -14,33 +14,53 @@ const TOKEN_ENTRY_NAME: &str = "spotify.oauth.tokens";
 pub(crate) struct StoredTokens {
     access_token: String,
     refresh_token: String,
+    // Optional for backwards compatibility with credentials saved by the first OAuth build.
+    #[serde(default)]
+    expires_at_unix: Option<u64>,
 }
 
 impl StoredTokens {
-    #[allow(dead_code)] // Used by the OAuth flow introduced in the next step.
     pub(crate) fn new(
         access_token: String,
         refresh_token: String,
+        expires_in: u64,
     ) -> Result<Self, BackendError> {
-        if access_token.trim().is_empty() || refresh_token.trim().is_empty() {
-            return Err(BackendError::InvalidInput("OAuth tokens cannot be empty"));
+        if access_token.trim().is_empty() || refresh_token.trim().is_empty() || expires_in == 0 {
+            return Err(BackendError::InvalidInput("OAuth tokens or expiry cannot be empty"));
         }
+
+        let now = unix_timestamp()?;
+        let expires_at_unix = now.saturating_add(expires_in);
 
         Ok(Self {
             access_token,
             refresh_token,
+            expires_at_unix: Some(expires_at_unix),
         })
     }
 
-    #[allow(dead_code)] // Used by Spotify API client once OAuth is connected.
     pub(crate) fn access_token(&self) -> &str {
         &self.access_token
     }
 
-    #[allow(dead_code)] // Used by the refresh-token flow.
     pub(crate) fn refresh_token(&self) -> &str {
         &self.refresh_token
     }
+
+    pub(crate) fn expires_soon(&self, margin_seconds: u64) -> bool {
+        match self.expires_at_unix {
+            Some(expiry) => expiry <= unix_timestamp().unwrap_or(u64::MAX).saturating_add(margin_seconds),
+            // Legacy credentials have no known expiry, so refresh them once.
+            None => true,
+        }
+    }
+}
+
+fn unix_timestamp() -> Result<u64, BackendError> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|_| BackendError::OperationFailed("System clock is before the Unix epoch"))
 }
 
 impl Drop for StoredTokens {
@@ -70,7 +90,6 @@ impl CredentialStore {
             .map_err(|_| BackendError::OperationFailed("Windows Credential Manager is unavailable"))
     }
 
-    #[allow(dead_code)] // Called by the OAuth callback after successful token exchange.
     pub(crate) fn save_tokens(&self, tokens: &StoredTokens) -> Result<(), BackendError> {
         let _guard = self
             .operation_lock
@@ -89,7 +108,6 @@ impl CredentialStore {
         result
     }
 
-    #[allow(dead_code)] // Called by the Spotify API client before authenticated requests.
     pub(crate) fn load_tokens(&self) -> Result<Option<StoredTokens>, BackendError> {
         let _guard = self
             .operation_lock
@@ -114,7 +132,6 @@ impl CredentialStore {
         parsed.map(Some)
     }
 
-    #[allow(dead_code)] // Called when the user disconnects their Spotify account.
     pub(crate) fn clear_tokens(&self) -> Result<(), BackendError> {
         let _guard = self
             .operation_lock
@@ -153,18 +170,29 @@ mod tests {
     use super::StoredTokens;
 
     #[test]
-    fn rejects_empty_oauth_tokens() {
-        assert!(StoredTokens::new(String::new(), "refresh".into()).is_err());
-        assert!(StoredTokens::new("access".into(), String::new()).is_err());
+    fn rejects_empty_oauth_tokens_or_expiry() {
+        assert!(StoredTokens::new(String::new(), "refresh".into(), 3600).is_err());
+        assert!(StoredTokens::new("access".into(), String::new(), 3600).is_err());
+        assert!(StoredTokens::new("access".into(), "refresh".into(), 0).is_err());
     }
 
     #[test]
-    fn token_pair_round_trips() {
-        let tokens = StoredTokens::new("access-value".into(), "refresh-value".into()).unwrap();
+    fn token_pair_and_expiry_round_trip() {
+        let tokens = StoredTokens::new("access-value".into(), "refresh-value".into(), 3600).unwrap();
         let encoded = serde_json::to_string(&tokens).unwrap();
         let decoded: StoredTokens = serde_json::from_str(&encoded).unwrap();
 
         assert_eq!(decoded.access_token(), "access-value");
         assert_eq!(decoded.refresh_token(), "refresh-value");
+        assert!(!decoded.expires_soon(60));
+    }
+
+    #[test]
+    fn legacy_credentials_without_expiry_are_refreshed() {
+        let decoded: StoredTokens = serde_json::from_str(
+            r#"{"access_token":"access-value","refresh_token":"refresh-value"}"#
+        ).unwrap();
+
+        assert!(decoded.expires_soon(60));
     }
 }
