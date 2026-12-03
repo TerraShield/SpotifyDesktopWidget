@@ -22,6 +22,17 @@ fn backend_status(state: State<'_, backend::AppState>) -> backend::BackendStatus
 }
 
 #[tauri::command]
+fn start_spotify_auth(app: tauri::AppHandle) -> Result<(), String> {
+    backend::spotify::start_auth(app)
+}
+
+#[tauri::command]
+fn disconnect_spotify(state: State<'_, backend::AppState>) -> Result<(), String> {
+    backend::spotify::disconnect(&state.credential_store)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|error| error.to_string())
 }
@@ -76,6 +87,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             desktop_layer_status,
             backend_status,
+            start_spotify_auth,
+            disconnect_spotify,
             minimize_window,
             hide_window,
             show_window
