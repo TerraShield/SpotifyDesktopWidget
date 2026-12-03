@@ -22,9 +22,9 @@ type RuntimeInfo = {
 function formatStatus(status: IntegrationStatus): string {
   switch (status) {
     case "ready":
-      return "Prêt";
+      return "Connecté";
     case "not_configured":
-      return "Non configuré";
+      return "Non connecté";
     case "unavailable":
       return "Indisponible";
     case "not_implemented":
@@ -35,6 +35,8 @@ function formatStatus(status: IntegrationStatus): string {
 function App() {
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
 
   async function inspectRuntime() {
     try {
@@ -47,6 +49,29 @@ function App() {
       setRuntimeError(null);
     } catch (error) {
       setRuntimeError(String(error));
+    }
+  }
+
+  async function connectSpotify() {
+    setAuthBusy(true);
+    setAuthMessage(null);
+    try {
+      await invoke("start_spotify_auth");
+      setAuthMessage("Le navigateur va s'ouvrir pour autoriser Spotify. Après validation, reviens ici et actualise le statut.");
+    } catch (error) {
+      setAuthMessage(String(error));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function disconnectSpotify() {
+    try {
+      await invoke("disconnect_spotify");
+      setAuthMessage("Compte Spotify déconnecté.");
+      await inspectRuntime();
+    } catch (error) {
+      setAuthMessage(String(error));
     }
   }
 
@@ -64,11 +89,11 @@ function App() {
       </header>
 
       <section className="welcome">
-        <div className="eyebrow">JALON 2 · STOCKAGE SÉCURISÉ</div>
+        <div className="eyebrow">JALON 3 · AUTHENTIFICATION SPOTIFY</div>
         <h1>Ton espace musical.</h1>
         <p className="subtitle">
-          Le backend prépare le stockage des identifiants Spotify dans le gestionnaire
-          d’identifiants Windows. Les secrets restent exclusivement côté Rust.
+          Connecte ton compte Spotify. L'autorisation passe par ton navigateur et les jetons
+          restent dans le Gestionnaire d'identifiants Windows, côté Rust.
         </p>
 
         <div className="panel-preview">
@@ -76,7 +101,7 @@ function App() {
             <div className="card-label">LECTEUR</div>
             <div className="disc-placeholder">♫</div>
             <strong>Spotify</strong>
-            <span>Connexion à venir</span>
+            <span>Spotify Connect à venir</span>
           </article>
           <article className="preview-card lyrics-card">
             <div className="card-label">PAROLES</div>
@@ -89,9 +114,18 @@ function App() {
         </div>
 
         <div className="status-area">
-          <button className="secondary-button" onClick={inspectRuntime}>
-            Vérifier le backend
-          </button>
+          <div className="auth-actions">
+            <button className="secondary-button" onClick={connectSpotify} disabled={authBusy}>
+              {authBusy ? "Ouverture…" : "Connecter Spotify"}
+            </button>
+            <button className="secondary-button" onClick={disconnectSpotify}>
+              Déconnecter
+            </button>
+            <button className="secondary-button" onClick={inspectRuntime}>
+              Actualiser le statut
+            </button>
+          </div>
+          {authMessage && <p className="runtime-info">{authMessage}</p>}
           {runtimeInfo && (
             <div className="runtime-info">
               <p>
@@ -109,8 +143,8 @@ function App() {
       </section>
 
       <footer>
-        <span>NON CONNECTÉ</span>
-        <span>Stockage sécurisé Windows</span>
+        <span>{runtimeInfo?.backend.spotifyAuth === "ready" ? "SPOTIFY CONNECTÉ" : "NON CONNECTÉ"}</span>
+        <span>Jetons protégés par Windows</span>
       </footer>
     </main>
   );
