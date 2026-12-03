@@ -16,14 +16,20 @@ Le dépôt conserve l'ancien prototype WPF sur `main`. Le développement Tauri/R
 
 Le jalon 1 pose le socle Tauri et une première fenêtre sans bordure. Le menu de zone de notification permet d'afficher, masquer ou quitter l'application. La fermeture de la fenêtre masque l'application dans le tray.
 
-La branche `feature/windows-secure-storage` ajoute le premier adaptateur de stockage sécurisé :
+La branche `feature/windows-secure-storage` ajoute l'adaptateur de stockage sécurisé :
 - Windows Credential Manager via la crate Rust `keyring` et son backend natif Windows.
-- Les jetons OAuth d'accès et de renouvellement sont stockés ensemble dans un seul identifiant pour éviter une paire partiellement mise à jour.
+- Les jetons OAuth d'accès et de renouvellement sont stockés ensemble dans un seul identifiant.
 - Le stockage est exclusivement accessible depuis Rust ; aucune commande Tauri ne renvoie les jetons à React.
 - Les copies temporaires de jetons sont effacées au mieux de la mémoire avec `zeroize`.
-- Les préférences non sensibles (thème, dimensions, options d'affichage) resteront dans une configuration locale distincte.
 
-**Toujours non implémenté :** flux OAuth PKCE, échange/renouvellement des jetons, intégration Spotify, persistance de la position, lancement automatique Windows et hébergement dans la couche du bureau.
+La branche `feature/spotify-oauth-pkce` ajoute le premier flux de connexion :
+- Authorization Code avec PKCE (S256), génération aléatoire du verifier et du state.
+- Ouverture du navigateur par défaut, callback HTTP local sur `127.0.0.1:8888`, vérification du state.
+- Échange du code auprès de Spotify sans Client Secret.
+- Enregistrement des jetons dans Windows Credential Manager et commande de déconnexion.
+- L'interface ne reçoit jamais les jetons.
+
+Le renouvellement automatique des jetons, les appels Spotify Connect, la persistance de la position, le lancement automatique Windows et l'hébergement dans la couche du bureau restent à implémenter.
 
 Le comportement demandé avec `Win + D` est un point de validation natif séparé. Le statut affiché par le prototype reste volontairement `not-integrated` tant qu'un test sur Windows 11 n'a pas validé la technique avec Explorer.
 
@@ -75,9 +81,15 @@ npm run tauri:build
 
 L'installeur NSIS sera généré sous `src-tauri/target/release/bundle/nsis/`.
 
-## Configuration Spotify (à venir)
+## Configuration Spotify
 
-Le fichier `.env.example` documente les variables locales prévues. Aucun Client ID réel, token ou secret ne doit être commité. Le flux OAuth PKCE sera exécuté côté Rust ; aucun client secret ne sera intégré à l'application.
+Le Client ID (identifiant public) est configuré dans `src-tauri/src/backend/spotify.rs`. Aucun Client Secret n'est utilisé ou intégré à l'application. L'URI de redirection enregistrée dans le tableau de bord Spotify doit être exactement :
+
+```text
+http://127.0.0.1:8888/callback
+```
+
+La connexion demande uniquement les scopes Spotify Connect nécessaires à la lecture et au contrôle. Le callback local écoute sur le port 8888 pendant trois minutes ; si ce port est occupé, ferme l'application qui l'utilise puis relance la connexion.
 
 ## Sécurité et conformité
 
