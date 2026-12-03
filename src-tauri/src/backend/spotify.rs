@@ -1,13 +1,228 @@
-use super::IntegrationStatus;
+use super::{error::BackendError, storage::{CredentialStore, StoredTokens}, IntegrationStatus};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use rand::{distributions::Alphanumeric, Rng};
+use reqwest::blocking::Client;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager};
+use url::Url;
+use zeroize::Zeroize;
 
-/// OAuth PKCE is deliberately reported as not configured until the complete
-/// authorization flow and secure token persistence are implemented.
-pub fn auth_status() -> IntegrationStatus {
-    IntegrationStatus::NotConfigured
+const CLIENT_ID: &str = "decdc6d5198546dfa4aaab08b8d7b034";
+const REDIRECT_URI: &str = "http://127.0.0.1:8888/callback";
+const AUTHORIZATION_ENDPOINT: &str = "https://accounts.spotify.com/authorize";
+const TOKEN_ENDPOINT: &str = "https://accounts.spotify.com/api/token";
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing";
+
+static AUTH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
 }
 
-/// Playback controls will be enabled after Spotify authentication and device
-/// discovery are implemented.
+struct AuthInProgressGuard;
+
+impl Drop for AuthInProgressGuard {
+    fn drop(&mut self) {
+        AUTH_IN_PROGRESS.store(false, Ordering::Release);
+    }
+}
+
+/// Opens Spotify authorization in the user's default browser.
+/// The callback listener and token exchange run on a background thread.
+pub fn start_auth(app: AppHandle) -> Result<(), String> {
+    if AUTH_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Une connexion Spotify est déjà en cours.".into());
+    }
+
+    thread::spawn(move || {
+        let _guard = AuthInProgressGuard;
+        let state = app.state::<super::AppState>();
+        if let Err(error) = authorize(&state.credential_store) {
+            eprintln!("Spotify OAuth failed: {error}");
+        }
+    });
+
+    Ok(())
+}
+
+pub fn disconnect(store: &CredentialStore) -> Result<(), BackendError> {
+    store.clear_tokens()
+}
+
+pub fn auth_status(store: &CredentialStore) -> IntegrationStatus {
+    match store.load_tokens() {
+        Ok(Some(_)) => IntegrationStatus::Ready,
+        Ok(None) => IntegrationStatus::NotConfigured,
+        Err(_) => IntegrationStatus::Unavailable,
+    }
+}
+
 pub fn playback_status() -> IntegrationStatus {
     IntegrationStatus::NotImplemented
+}
+
+fn random_url_safe(length: usize) -> String {
+    rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(length)
+        .map(char::from)
+        .collect()
+}
+
+fn authorize(store: &CredentialStore) -> Result<(), String> {
+    let listener = TcpListener::bind("127.0.0.1:8888")
+        .map_err(|_| "Impossible d'ouvrir le callback local sur le port 8888.".to_string())?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| "Impossible de configurer le callback OAuth.".to_string())?;
+
+    let mut verifier = random_url_safe(64);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let expected_state = random_url_safe(32);
+
+    let mut authorization_url = Url::parse(AUTHORIZATION_ENDPOINT)
+        .map_err(|_| "URL d'autorisation Spotify invalide.".to_string())?;
+    authorization_url.query_pairs_mut()
+        .append_pair("client_id", CLIENT_ID)
+        .append_pair("response_type", "code")
+        .append_pair("redirect_uri", REDIRECT_URI)
+        .append_pair("scope", SCOPES)
+        .append_pair("state", &expected_state)
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("code_challenge", &challenge);
+
+    open::that(authorization_url.as_str())
+        .map_err(|_| "Impossible d'ouvrir le navigateur par défaut.".to_string())?;
+
+    let started = Instant::now();
+    let callback = loop {
+        if started.elapsed() > Duration::from_secs(180) {
+            verifier.zeroize();
+            return Err("Délai dépassé pendant la connexion Spotify.".into());
+        }
+
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let mut reader = BufReader::new(
+                    stream.try_clone().map_err(|_| "Erreur du callback local.")?
+                );
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line)
+                    .map_err(|_| "Requête de callback invalide.")?;
+
+                // Consume request headers before replying.
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).is_err() || header == "\r\n" || header.is_empty() {
+                        break;
+                    }
+                }
+
+                let mut parts = request_line.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let target = parts.next().unwrap_or("");
+                if method != "GET" || !target.starts_with("/callback?") {
+                    write_http_response(&mut stream, "404 Not Found", "Callback non reconnu.");
+                    continue;
+                }
+
+                let callback_url = Url::parse(&format!("http://127.0.0.1{target}"))
+                    .map_err(|_| "URL de callback invalide.")?;
+                let params: std::collections::HashMap<String, String> =
+                    callback_url.query_pairs().into_owned().collect();
+
+                if params.get("state").map(String::as_str) != Some(expected_state.as_str()) {
+                    write_http_response(&mut stream, "400 Bad Request", "État OAuth invalide. Vous pouvez fermer cette fenêtre.");
+                    verifier.zeroize();
+                    return Err("La vérification anti-CSRF du callback a échoué.".into());
+                }
+
+                if let Some(error) = params.get("error") {
+                    write_http_response(&mut stream, "200 OK", "Autorisation Spotify refusée. Vous pouvez fermer cette fenêtre.");
+                    verifier.zeroize();
+                    return Err(format!("Spotify a refusé l'autorisation ({error})."));
+                }
+
+                let code = params.get("code")
+                    .ok_or_else(|| "Le callback Spotify ne contient aucun code.".to_string())?
+                    .clone();
+                write_http_response(&mut stream, "200 OK", "Spotify est connecté. Vous pouvez fermer cette fenêtre et revenir au widget.");
+                break code;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(150));
+            }
+            Err(_) => {
+                verifier.zeroize();
+                return Err("Erreur lors de l'attente du callback Spotify.".into());
+            }
+        }
+    };
+
+    let token_result = exchange_code(&callback, &verifier);
+    verifier.zeroize();
+    let mut tokens = token_result?;
+    let stored = StoredTokens::new(
+        std::mem::take(&mut tokens.access_token),
+        std::mem::take(&mut tokens.refresh_token),
+    ).map_err(|_| "Les jetons reçus de Spotify sont invalides.".to_string())?;
+    store.save_tokens(&stored).map_err(|_| "Impossible d'enregistrer les jetons dans le Gestionnaire d'identifiants Windows.".to_string())
+}
+
+fn exchange_code(code: &str, verifier: &str) -> Result<TokenResponse, String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| "Impossible d'initialiser la connexion sécurisée à Spotify.".to_string())?;
+
+    let response = client.post(TOKEN_ENDPOINT)
+        .form(&[
+            ("client_id", CLIENT_ID),
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", verifier),
+        ])
+        .send()
+        .map_err(|_| "Impossible de contacter le service OAuth Spotify.".to_string())?;
+
+    if !response.status().is_success() {
+        return Err(format!("Spotify a rejeté l'échange OAuth (HTTP {}).", response.status().as_u16()));
+    }
+
+    let mut tokens: TokenResponse = response.json()
+        .map_err(|_| "Réponse OAuth Spotify illisible.".to_string())?;
+    if tokens.access_token.trim().is_empty() || tokens.refresh_token.as_deref().unwrap_or("").trim().is_empty() {
+        tokens.access_token.zeroize();
+        return Err("Spotify n'a pas fourni la paire de jetons attendue.".into());
+    }
+
+    Ok(TokenResponse {
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+    })
+}
+
+fn write_http_response(stream: &mut std::net::TcpStream, status: &str, message: &str) {
+    let body = format!(
+        "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Spotify Desktop Widget</title><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#eee;padding:3rem\"><h2>{message}</h2></body></html>"
+    );
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(), body
+    );
+    let _ = stream.write_all(response.as_bytes());
 }
