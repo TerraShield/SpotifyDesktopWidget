@@ -94,6 +94,8 @@ pub fn run() {
             show_window
         ])
         .setup(|app| {
+            backend::spotify::start_refresh_worker(app.handle().clone());
+
             let show_item = MenuItem::with_id(app, "show", "Afficher le widget", true, None::<&str>)?;
             let hide_item = MenuItem::with_id(app, "hide", "Masquer", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
