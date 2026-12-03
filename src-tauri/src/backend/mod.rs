@@ -44,7 +44,7 @@ impl AppState {
         BackendStatus {
             version: env!("CARGO_PKG_VERSION"),
             uptime_seconds: self.started_at.elapsed().as_secs(),
-            spotify_auth: spotify::auth_status(),
+            spotify_auth: spotify::auth_status(&self.credential_store),
             playback: spotify::playback_status(),
             lyrics: lyrics::status(),
             secure_storage: storage::status(&self.credential_store),
@@ -67,7 +67,10 @@ mod tests {
         let status = AppState::new().status();
 
         assert_eq!(status.version, env!("CARGO_PKG_VERSION"));
-        assert!(matches!(status.spotify_auth, IntegrationStatus::NotConfigured));
+        assert!(matches!(
+            status.spotify_auth,
+            IntegrationStatus::NotConfigured | IntegrationStatus::Unavailable
+        ));
         assert!(matches!(status.playback, IntegrationStatus::NotImplemented));
         assert!(matches!(status.lyrics, IntegrationStatus::NotImplemented));
         assert!(matches!(
