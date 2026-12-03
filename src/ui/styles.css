@@ -124,7 +124,10 @@ h1 { margin: 13px 0 9px; font-size: clamp(30px, 4vw, 43px); letter-spacing: -.04
   font-size: 11px;
   cursor: pointer;
 }
-.secondary-button:hover { background: rgba(255,255,255,.1); }
+ .secondary-button:hover { background: rgba(255,255,255,.1); }
+.secondary-button:disabled { opacity: .55; cursor: wait; }
+.auth-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 .runtime-info, .runtime-error { font-size: 10px; color: #a6dcb2; }
 .runtime-error { color: #ff9a9a; }
 
