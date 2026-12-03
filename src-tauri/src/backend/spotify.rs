@@ -248,40 +248,73 @@ fn exchange_code(code: &str, verifier: &str) -> Result<TokenResponse, String> {
     Ok(tokens)
 }
 
+trait RefreshTokenStore {
+    fn load(&self) -> Result<Option<StoredTokens>, String>;
+    fn save(&self, tokens: &StoredTokens) -> Result<(), String>;
+    fn clear(&self) -> Result<(), String>;
+}
+
+impl RefreshTokenStore for CredentialStore {
+    fn load(&self) -> Result<Option<StoredTokens>, String> {
+        self.load_tokens().map_err(|_| "Impossible de lire les jetons dans le Gestionnaire d'identifiants Windows.".into())
+    }
+
+    fn save(&self, tokens: &StoredTokens) -> Result<(), String> {
+        self.save_tokens(tokens).map_err(|_| "Impossible d'enregistrer les nouveaux jetons Spotify.".into())
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        self.clear_tokens().map_err(|_| "Le jeton Spotify est expiré et sa suppression a échoué.".into())
+    }
+}
+
 fn refresh_if_needed(store: &CredentialStore) -> Result<(), String> {
-    let tokens = store.load_tokens()
-        .map_err(|_| "Impossible de lire les jetons dans le Gestionnaire d'identifiants Windows.")?;
+    let now = unix_timestamp()?;
+    refresh_if_needed_with(store, now, request_refreshed_tokens)
+}
+
+fn refresh_if_needed_with<F>(
+    store: &dyn RefreshTokenStore,
+    now: u64,
+    mut request: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str) -> Result<TokenResponse, RefreshError>,
+{
+    let tokens = store.load()?;
     let Some(tokens) = tokens else {
         return Ok(());
     };
 
-    if !tokens.expires_soon(REFRESH_MARGIN_SECONDS) {
+    if !tokens.expires_soon_at(now, REFRESH_MARGIN_SECONDS) {
         return Ok(());
     }
 
-    let refresh_token = tokens.refresh_token().to_owned();
+    let mut refresh_token = tokens.refresh_token().to_owned();
     drop(tokens);
 
-    let mut response = match request_refreshed_tokens(&refresh_token) {
+    let mut response = match request(&refresh_token) {
         Ok(response) => response,
         Err(RefreshError::InvalidGrant) => {
-            store.clear_tokens()
-                .map_err(|_| "Le jeton Spotify est expiré et sa suppression a échoué.")?;
+            refresh_token.zeroize();
+            store.clear()?;
             return Err("Le jeton de renouvellement Spotify a expiré ou a été révoqué. Reconnectez votre compte.".into());
         }
-        Err(RefreshError::Temporary(message)) => return Err(message.to_string()),
+        Err(RefreshError::Temporary(message)) => {
+            refresh_token.zeroize();
+            return Err(message.to_string());
+        }
     };
 
-    let next_refresh_token = response.refresh_token.take().unwrap_or(refresh_token);
+    let next_refresh_token = response.refresh_token.take().unwrap_or_else(|| std::mem::take(&mut refresh_token));
+    refresh_token.zeroize();
     let renewed = StoredTokens::new(
         std::mem::take(&mut response.access_token),
         next_refresh_token,
         response.expires_in,
     ).map_err(|_| "Spotify a renvoyé des jetons de renouvellement invalides.")?;
 
-    store.save_tokens(&renewed)
-        .map_err(|_| "Impossible d'enregistrer les nouveaux jetons Spotify.")?;
-
+    store.save(&renewed)?;
     eprintln!("Spotify access token refreshed successfully.");
     Ok(())
 }
@@ -332,6 +365,103 @@ fn request_refreshed_tokens(refresh_token: &str) -> Result<TokenResponse, Refres
     }
 
     Ok(tokens)
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct MemoryTokenStore(Mutex<Option<StoredTokens>>);
+
+    impl MemoryTokenStore {
+        fn new(tokens: StoredTokens) -> Self {
+            Self(Mutex::new(Some(tokens)))
+        }
+
+        fn snapshot(&self) -> Option<StoredTokens> {
+            let guard = self.0.lock().unwrap();
+            guard.as_ref().map(|tokens| {
+                let encoded = serde_json::to_string(tokens).unwrap();
+                serde_json::from_str(&encoded).unwrap()
+            })
+        }
+    }
+
+    impl RefreshTokenStore for MemoryTokenStore {
+        fn load(&self) -> Result<Option<StoredTokens>, String> {
+            Ok(self.snapshot())
+        }
+
+        fn save(&self, tokens: &StoredTokens) -> Result<(), String> {
+            let encoded = serde_json::to_string(tokens).unwrap();
+            *self.0.lock().unwrap() = Some(serde_json::from_str(&encoded).unwrap());
+            Ok(())
+        }
+
+        fn clear(&self) -> Result<(), String> {
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn expired_token_is_refreshed_and_new_pair_is_persisted() {
+        let initial = StoredTokens::new("old-access".into(), "stable-refresh".into(), 3600).unwrap();
+        let store = MemoryTokenStore::new(initial);
+        let now = unix_timestamp().unwrap() + 3540;
+        let mut requested_refresh = String::new();
+
+        refresh_if_needed_with(&store, now, |refresh_token| {
+            requested_refresh = refresh_token.to_owned();
+            Ok(TokenResponse {
+                access_token: "new-access".into(),
+                expires_in: 3600,
+                refresh_token: Some("rotated-refresh".into()),
+            })
+        }).unwrap();
+
+        assert_eq!(requested_refresh, "stable-refresh");
+        let saved = store.snapshot().unwrap();
+        assert_eq!(saved.access_token(), "new-access");
+        assert_eq!(saved.refresh_token(), "rotated-refresh");
+        assert!(!saved.expires_soon(60));
+    }
+
+    #[test]
+    fn refresh_token_is_preserved_when_spotify_omits_rotation() {
+        let initial = StoredTokens::new("old-access".into(), "keep-this-refresh".into(), 3600).unwrap();
+        let store = MemoryTokenStore::new(initial);
+        let now = unix_timestamp().unwrap() + 3540;
+
+        refresh_if_needed_with(&store, now, |_| {
+            Ok(TokenResponse {
+                access_token: "new-access".into(),
+                expires_in: 3600,
+                refresh_token: None,
+            })
+        }).unwrap();
+
+        let saved = store.snapshot().unwrap();
+        assert_eq!(saved.access_token(), "new-access");
+        assert_eq!(saved.refresh_token(), "keep-this-refresh");
+    }
+
+    #[test]
+    fn valid_token_does_not_trigger_refresh_request() {
+        let initial = StoredTokens::new("still-valid".into(), "refresh".into(), 3600).unwrap();
+        let store = MemoryTokenStore::new(initial);
+        let now = unix_timestamp().unwrap();
+        let mut called = false;
+
+        refresh_if_needed_with(&store, now, |_| {
+            called = true;
+            Err(RefreshError::Temporary("unexpected request"))
+        }).unwrap();
+
+        assert!(!called);
+        assert_eq!(store.snapshot().unwrap().access_token(), "still-valid");
+    }
 }
 
 fn unix_timestamp() -> Result<u64, String> {
