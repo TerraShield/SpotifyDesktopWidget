@@ -22,14 +22,19 @@ La branche `feature/windows-secure-storage` ajoute l'adaptateur de stockage séc
 - Le stockage est exclusivement accessible depuis Rust ; aucune commande Tauri ne renvoie les jetons à React.
 - Les copies temporaires de jetons sont effacées au mieux de la mémoire avec `zeroize`.
 
-La branche `feature/spotify-oauth-pkce` ajoute le premier flux de connexion :
+La branche `feature/spotify-oauth-pkce` ajoute la connexion et le renouvellement des jetons :
 - Authorization Code avec PKCE (S256), génération aléatoire du verifier et du state.
 - Ouverture du navigateur par défaut, callback HTTP local sur `127.0.0.1:8888`, vérification du state.
 - Échange du code auprès de Spotify sans Client Secret.
-- Enregistrement des jetons dans Windows Credential Manager et commande de déconnexion.
+- Enregistrement des jetons et de l'expiration de l'access token dans Windows Credential Manager.
+- Vérification périodique en arrière-plan ; renouvellement 60 secondes avant l'expiration.
+- Si Spotify ne renvoie pas de nouveau refresh token, le précédent est conservé.
+- Si Spotify répond `invalid_grant`, les jetons sont effacés et l'utilisateur doit se reconnecter.
 - L'interface ne reçoit jamais les jetons.
 
-Le renouvellement automatique des jetons, les appels Spotify Connect, la persistance de la position, le lancement automatique Windows et l'hébergement dans la couche du bureau restent à implémenter.
+Les refresh tokens Spotify ont une durée de vie limitée (six mois selon la documentation Spotify actuelle). Le renouvellement d'un access token ne prolonge pas cette durée ; une nouvelle autorisation peut donc être nécessaire à terme.
+
+Les appels Spotify Connect, la persistance de la position, le lancement automatique Windows et l'hébergement dans la couche du bureau restent à implémenter.
 
 Le comportement demandé avec `Win + D` est un point de validation natif séparé. Le statut affiché par le prototype reste volontairement `not-integrated` tant qu'un test sur Windows 11 n'a pas validé la technique avec Explorer.
 
