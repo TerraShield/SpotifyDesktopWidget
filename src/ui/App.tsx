@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -74,6 +74,10 @@ function App() {
       setAuthMessage(String(error));
     }
   }
+
+  useEffect(() => {
+    void inspectRuntime();
+  }, []);
 
   return (
     <main className="window-shell">
