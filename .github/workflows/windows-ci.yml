@@ -6,6 +6,7 @@ on:
       - feature/tauri-foundation
       - feature/rust-backend-foundation
       - feature/windows-secure-storage
+      - feature/spotify-oauth-pkce
   pull_request:
     branches:
       - main
