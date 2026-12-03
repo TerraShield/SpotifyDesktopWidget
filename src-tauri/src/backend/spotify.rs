@@ -269,7 +269,7 @@ fn refresh_if_needed(store: &CredentialStore) -> Result<(), String> {
                 .map_err(|_| "Le jeton Spotify est expiré et sa suppression a échoué.")?;
             return Err("Le jeton de renouvellement Spotify a expiré ou a été révoqué. Reconnectez votre compte.".into());
         }
-        Err(RefreshError::Temporary(message)) => return Err(message),
+        Err(RefreshError::Temporary(message)) => return Err(message.to_string()),
     };
 
     let next_refresh_token = response.refresh_token.take().unwrap_or(refresh_token);
