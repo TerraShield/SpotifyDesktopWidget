@@ -81,13 +81,13 @@ impl Drop for StoredTokens {
 /// All operations are serialized. The keyring crate documents that concurrent
 /// access to Windows credentials should be avoided.
 pub struct CredentialStore {
-    operation_lock: Mutex<()>,
+    operation_lock: Mutex<u64>,
 }
 
 impl CredentialStore {
     pub fn new() -> Self {
         Self {
-            operation_lock: Mutex::new(()),
+            operation_lock: Mutex::new(0),
         }
     }
 
@@ -97,7 +97,7 @@ impl CredentialStore {
     }
 
     pub(crate) fn save_tokens(&self, tokens: &StoredTokens) -> Result<(), BackendError> {
-        let _guard = self
+        let mut generation = self
             .operation_lock
             .lock()
             .map_err(|_| BackendError::OperationFailed("Secure storage lock is unavailable"))?;
@@ -113,11 +113,20 @@ impl CredentialStore {
         });
 
         serialized.zeroize();
+        if result.is_ok() {
+            *generation = generation.wrapping_add(1);
+        }
         result
     }
 
     pub(crate) fn load_tokens(&self) -> Result<Option<StoredTokens>, BackendError> {
-        let _guard = self
+        self.load_tokens_versioned().map(|(tokens, _)| tokens)
+    }
+
+    pub(crate) fn load_tokens_versioned(
+        &self,
+    ) -> Result<(Option<StoredTokens>, u64), BackendError> {
+        let generation = self
             .operation_lock
             .lock()
             .map_err(|_| BackendError::OperationFailed("Secure storage lock is unavailable"))?;
@@ -125,7 +134,7 @@ impl CredentialStore {
         let entry = Self::entry()?;
         let mut serialized = match entry.get_password() {
             Ok(value) => value,
-            Err(KeyringError::NoEntry) => return Ok(None),
+            Err(KeyringError::NoEntry) => return Ok((None, *generation)),
             Err(_) => {
                 return Err(BackendError::OperationFailed(
                     "Could not read credentials from Windows Credential Manager",
@@ -137,17 +146,70 @@ impl CredentialStore {
             .map_err(|_| BackendError::OperationFailed("Stored OAuth credentials are invalid"));
 
         serialized.zeroize();
-        parsed.map(Some)
+        parsed.map(|tokens| (Some(tokens), *generation))
+    }
+
+    pub(crate) fn save_tokens_if_generation(
+        &self,
+        expected_generation: u64,
+        tokens: &StoredTokens,
+    ) -> Result<bool, BackendError> {
+        let mut generation = self
+            .operation_lock
+            .lock()
+            .map_err(|_| BackendError::OperationFailed("Secure storage lock is unavailable"))?;
+        if *generation != expected_generation {
+            return Ok(false);
+        }
+
+        let entry = Self::entry()?;
+        let mut serialized = serde_json::to_string(tokens)
+            .map_err(|_| BackendError::OperationFailed("Could not encode OAuth credentials"))?;
+        let result = entry.set_password(&serialized).map_err(|_| {
+            BackendError::OperationFailed(
+                "Could not save credentials to Windows Credential Manager",
+            )
+        });
+        serialized.zeroize();
+        result?;
+        *generation = generation.wrapping_add(1);
+        Ok(true)
     }
 
     pub(crate) fn clear_tokens(&self) -> Result<(), BackendError> {
-        let _guard = self
+        let mut generation = self
             .operation_lock
             .lock()
             .map_err(|_| BackendError::OperationFailed("Secure storage lock is unavailable"))?;
 
         match Self::entry()?.delete_credential() {
-            Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
+            Ok(()) | Err(KeyringError::NoEntry) => {
+                *generation = generation.wrapping_add(1);
+                Ok(())
+            }
+            Err(_) => Err(BackendError::OperationFailed(
+                "Could not delete credentials from Windows Credential Manager",
+            )),
+        }
+    }
+
+    pub(crate) fn clear_tokens_if_generation(
+        &self,
+        expected_generation: u64,
+    ) -> Result<bool, BackendError> {
+        let mut generation = self
+            .operation_lock
+            .lock()
+            .map_err(|_| BackendError::OperationFailed("Secure storage lock is unavailable"))?;
+        if *generation != expected_generation {
+            return Ok(false);
+        }
+
+        match Self::entry()?.delete_credential() {
+            Ok(()) | Err(KeyringError::NoEntry) => {
+                *generation = generation.wrapping_add(1);
+                Ok(true)
+            }
             Err(_) => Err(BackendError::OperationFailed(
                 "Could not delete credentials from Windows Credential Manager",
             )),
