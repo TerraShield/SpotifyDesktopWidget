@@ -26,5 +26,5 @@ url = "2"
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Media_Control"] }
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Media_Control", "Win32_System_Com"] }
 windows-future = "0.3"
