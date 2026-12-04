@@ -115,9 +115,9 @@ mod tests {
 
     #[test]
     fn rejects_an_oversized_header_block() {
+        let header_value = "a".repeat(6 * 1024);
         let request = format!(
-            "GET /callback?code=a&state=b HTTP/1.1\r\nX-Test: {}\r\n\r\n",
-            "a".repeat(MAX_HEADER_BYTES)
+            "GET /callback?code=a&state=b HTTP/1.1\r\nX-One: {header_value}\r\nX-Two: {header_value}\r\nX-Three: {header_value}\r\n\r\n"
         );
         let error = read_http_request(&mut Cursor::new(request.as_bytes())).unwrap_err();
 
