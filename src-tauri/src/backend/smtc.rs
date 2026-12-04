@@ -26,19 +26,26 @@ pub struct PlaybackSnapshot {
 #[cfg(windows)]
 pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
     use windows::{
-        core::init_mta,
         Media::Control::{
             GlobalSystemMediaTransportControlsSession,
             GlobalSystemMediaTransportControlsSessionManager,
             GlobalSystemMediaTransportControlsSessionPlaybackStatus,
         },
+        Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
     };
 
-    init_mta().map_err(|error| format!("Windows COM initialization failed: {error}"))?;
+    // WinRT calls require COM initialization on the calling thread.
+    // The blocking Tauri worker is not the UI thread, so MTA is appropriate here.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED)
+            .ok()
+            .map_err(|error| format!("Windows COM initialization failed: {error}"))?;
+    }
+    let _com_apartment = ComApartment;
 
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
         .map_err(|error| format!("Could not access Windows media sessions: {error}"))?
-        .get()
+        .join()
         .map_err(|error| format!("Windows media session request failed: {error}"))?;
 
     let sessions = manager
@@ -93,7 +100,7 @@ pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
     let media = session
         .TryGetMediaPropertiesAsync()
         .map_err(|error| format!("Could not request Spotify track metadata: {error}"))?
-        .get()
+        .join()
         .map_err(|error| format!("Could not read Spotify track metadata: {error}"))?;
 
     let timeline = session
@@ -141,12 +148,8 @@ pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
         .filter(|age| *age >= 0)
         .map(|age| age as u64);
 
-    let position_ms = interpolate_position_ms(
-        raw_position_ms,
-        duration_ms,
-        is_playing,
-        age_ms,
-    );
+    let position_ms =
+        interpolate_position_ms(raw_position_ms, duration_ms, is_playing, age_ms);
 
     Ok(Some(PlaybackSnapshot {
         source_app_id,
@@ -159,6 +162,20 @@ pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
         playback_status: format!("{playback_status:?}"),
         timeline_updated_at_unix_ms,
     }))
+}
+
+#[cfg(windows)]
+struct ComApartment;
+
+#[cfg(windows)]
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        use windows::Win32::System::Com::CoUninitialize;
+
+        unsafe {
+            CoUninitialize();
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -193,16 +210,18 @@ fn interpolate_position_ms(
     age_ms: Option<u64>,
 ) -> u64 {
     let elapsed = if is_playing {
-        age_ms
-            .unwrap_or_default()
-            .min(MAX_INTERPOLATION_AGE_MS)
+        age_ms.unwrap_or_default().min(MAX_INTERPOLATION_AGE_MS)
     } else {
         0
     };
 
     position_ms
         .saturating_add(elapsed)
-        .min(if duration_ms > 0 { duration_ms } else { u64::MAX })
+        .min(if duration_ms > 0 {
+            duration_ms
+        } else {
+            u64::MAX
+        })
 }
 
 #[cfg(test)]
@@ -211,21 +230,33 @@ mod tests {
 
     #[test]
     fn paused_position_is_not_interpolated() {
-        assert_eq!(interpolate_position_ms(12_000, 180_000, false, Some(4_000)), 12_000);
+        assert_eq!(
+            interpolate_position_ms(12_000, 180_000, false, Some(4_000)),
+            12_000
+        );
     }
 
     #[test]
     fn playing_position_uses_elapsed_time_since_windows_update() {
-        assert_eq!(interpolate_position_ms(12_000, 180_000, true, Some(1_500)), 13_500);
+        assert_eq!(
+            interpolate_position_ms(12_000, 180_000, true, Some(1_500)),
+            13_500
+        );
     }
 
     #[test]
     fn interpolation_is_bounded_when_windows_timestamp_is_stale() {
-        assert_eq!(interpolate_position_ms(12_000, 180_000, true, Some(60_000)), 22_000);
+        assert_eq!(
+            interpolate_position_ms(12_000, 180_000, true, Some(60_000)),
+            22_000
+        );
     }
 
     #[test]
     fn interpolated_position_never_exceeds_track_duration() {
-        assert_eq!(interpolate_position_ms(179_500, 180_000, true, Some(2_000)), 180_000);
+        assert_eq!(
+            interpolate_position_ms(179_500, 180_000, true, Some(2_000)),
+            180_000
+        );
     }
 }
