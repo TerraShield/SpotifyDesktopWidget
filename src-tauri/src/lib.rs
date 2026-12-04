@@ -30,6 +30,14 @@ fn disconnect_spotify(state: State<'_, backend::AppState>) -> Result<(), String>
 }
 
 #[tauri::command]
+async fn detect_windows_media_session(
+) -> Result<Option<backend::smtc::PlaybackSnapshot>, String> {
+    tauri::async_runtime::spawn_blocking(backend::smtc::read_spotify_session)
+        .await
+        .map_err(|error| format!("Windows media detection task failed: {error}"))?
+}
+
+#[tauri::command]
 fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|error| error.to_string())
 }
@@ -86,6 +94,7 @@ pub fn run() {
             backend_status,
             start_spotify_auth,
             disconnect_spotify,
+            detect_windows_media_session,
             minimize_window,
             hide_window,
             show_window
