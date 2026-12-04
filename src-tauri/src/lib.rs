@@ -1,0 +1,140 @@
+mod backend;
+
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    Manager,
+    State,
+    WindowEvent,
+};
+
+#[tauri::command]
+fn desktop_layer_status() -> &'static str {
+    // The Windows desktop-host integration is intentionally not enabled yet.
+    // It must pass an Explorer/Win+D prototype before the window is re-parented.
+    "not-integrated"
+}
+
+#[tauri::command]
+fn backend_status(state: State<'_, backend::AppState>) -> backend::BackendStatus {
+    state.status()
+}
+
+#[tauri::command]
+fn start_spotify_auth(app: tauri::AppHandle) -> Result<(), String> {
+    backend::spotify::start_auth(app)
+}
+
+#[tauri::command]
+fn disconnect_spotify(state: State<'_, backend::AppState>) -> Result<(), String> {
+    backend::spotify::disconnect(&state.credential_store)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn hide_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn show_window(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Main window not found".to_string())?;
+
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())
+}
+
+fn tray_icon() -> Image<'static> {
+    let mut rgba = vec![0_u8; 16 * 16 * 4];
+
+    for y in 0..16 {
+        for x in 0..16 {
+            let dx = x as i32 - 7;
+            let dy = y as i32 - 7;
+            let in_disc = dx * dx + dy * dy <= 49;
+            let note_stem = (x == 9 && (3..=10).contains(&y))
+                || (x == 8 && y == 10)
+                || (x == 10 && y == 3)
+                || (x == 11 && y == 4);
+            let note_head = (x == 6 && y == 11) || (x == 7 && y == 10);
+
+            if in_disc {
+                let offset = (y * 16 + x) * 4;
+                let pixel = if note_stem || note_head {
+                    [17, 18, 20, 255]
+                } else {
+                    [182, 242, 197, 255]
+                };
+                rgba[offset..offset + 4].copy_from_slice(&pixel);
+            }
+        }
+    }
+
+    Image::new_owned(rgba, 16, 16)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .manage(backend::AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            desktop_layer_status,
+            backend_status,
+            start_spotify_auth,
+            disconnect_spotify,
+            minimize_window,
+            hide_window,
+            show_window
+        ])
+        .setup(|app| {
+            backend::spotify::start_refresh_worker(app.handle().clone());
+
+            let show_item = MenuItem::with_id(app, "show", "Afficher le widget", true, None::<&str>)?;
+            let hide_item = MenuItem::with_id(app, "hide", "Masquer", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &hide_item, &quit_item])?;
+
+            TrayIconBuilder::new()
+                .icon(tray_icon())
+                .tooltip("Spotify Desktop Widget")
+                .menu(&menu)
+                .show_menu_on_left_click(true)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "hide" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.hide();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+
+            if let Some(window) = app.get_webview_window("main") {
+                let window_for_event = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window_for_event.hide();
+                    }
+                });
+            }
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running Spotify Desktop Widget");
+}

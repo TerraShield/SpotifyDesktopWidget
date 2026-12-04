@@ -1,0 +1,157 @@
+import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+
+type IntegrationStatus = "not_implemented" | "not_configured" | "ready" | "unavailable";
+
+type BackendStatus = {
+  version: string;
+  uptimeSeconds: number;
+  spotifyAuth: IntegrationStatus;
+  playback: IntegrationStatus;
+  lyrics: IntegrationStatus;
+  secureStorage: IntegrationStatus;
+};
+
+type RuntimeInfo = {
+  appVersion: string;
+  desktopLayer: string;
+  backend: BackendStatus;
+};
+
+function formatStatus(status: IntegrationStatus): string {
+  switch (status) {
+    case "ready":
+      return "Connecté";
+    case "not_configured":
+      return "Non connecté";
+    case "unavailable":
+      return "Indisponible";
+    case "not_implemented":
+      return "À implémenter";
+  }
+}
+
+function App() {
+  const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo | null>(null);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  async function inspectRuntime() {
+    try {
+      const [appVersion, desktopLayer, backend] = await Promise.all([
+        getVersion(),
+        invoke<string>("desktop_layer_status"),
+        invoke<BackendStatus>("backend_status")
+      ]);
+      setRuntimeInfo({ appVersion, desktopLayer, backend });
+      setRuntimeError(null);
+    } catch (error) {
+      setRuntimeError(String(error));
+    }
+  }
+
+  async function connectSpotify() {
+    setAuthBusy(true);
+    setAuthMessage(null);
+    try {
+      await invoke("start_spotify_auth");
+      setAuthMessage("Le navigateur va s'ouvrir pour autoriser Spotify. Après validation, reviens ici et actualise le statut.");
+    } catch (error) {
+      setAuthMessage(String(error));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function disconnectSpotify() {
+    try {
+      await invoke("disconnect_spotify");
+      setAuthMessage("Compte Spotify déconnecté.");
+      await inspectRuntime();
+    } catch (error) {
+      setAuthMessage(String(error));
+    }
+  }
+
+  useEffect(() => {
+    void inspectRuntime();
+  }, []);
+
+  return (
+    <main className="window-shell">
+      <header className="titlebar" data-tauri-drag-region>
+        <div className="brand" data-tauri-drag-region>
+          <span className="brand-mark">♫</span>
+          <span>Spotify Desktop Widget</span>
+        </div>
+        <div className="window-controls">
+          <button className="window-control" aria-label="Minimize" onClick={() => invoke("minimize_window")}>−</button>
+          <button className="window-control close" aria-label="Hide to tray" onClick={() => invoke("hide_window")}>×</button>
+        </div>
+      </header>
+
+      <section className="welcome">
+        <div className="eyebrow">JALON 3 · AUTHENTIFICATION SPOTIFY</div>
+        <h1>Ton espace musical.</h1>
+        <p className="subtitle">
+          Connecte ton compte Spotify. L'autorisation passe par ton navigateur et les jetons
+          restent dans le Gestionnaire d'identifiants Windows, côté Rust.
+        </p>
+
+        <div className="panel-preview">
+          <article className="preview-card player-card">
+            <div className="card-label">LECTEUR</div>
+            <div className="disc-placeholder">♫</div>
+            <strong>Spotify</strong>
+            <span>Spotify Connect à venir</span>
+          </article>
+          <article className="preview-card lyrics-card">
+            <div className="card-label">PAROLES</div>
+            <div className="lyrics-lines">
+              <span className="muted-line">Les paroles originales</span>
+              <strong>La romanisation apparaîtra ici</strong>
+              <span className="muted-line">Synchronisation à venir</span>
+            </div>
+          </article>
+        </div>
+
+        <div className="status-area">
+          <div className="auth-actions">
+            <button className="secondary-button" onClick={connectSpotify} disabled={authBusy}>
+              {authBusy ? "Ouverture…" : "Connecter Spotify"}
+            </button>
+            <button className="secondary-button" onClick={disconnectSpotify}>
+              Déconnecter
+            </button>
+            <button className="secondary-button" onClick={inspectRuntime}>
+              Actualiser le statut
+            </button>
+          </div>
+          {authMessage && <p className="runtime-info">{authMessage}</p>}
+          {runtimeInfo && (
+            <div className="runtime-info">
+              <p>
+                Tauri {runtimeInfo.appVersion} · Backend Rust {runtimeInfo.backend.version}
+              </p>
+              <p>Bureau Windows : {runtimeInfo.desktopLayer}</p>
+              <p>OAuth Spotify : {formatStatus(runtimeInfo.backend.spotifyAuth)}</p>
+              <p>Lecture : {formatStatus(runtimeInfo.backend.playback)}</p>
+              <p>Paroles : {formatStatus(runtimeInfo.backend.lyrics)}</p>
+              <p>Gestionnaire d’identifiants : {formatStatus(runtimeInfo.backend.secureStorage)}</p>
+            </div>
+          )}
+          {runtimeError && <p className="runtime-error">{runtimeError}</p>}
+        </div>
+      </section>
+
+      <footer>
+        <span>{runtimeInfo?.backend.spotifyAuth === "ready" ? "SPOTIFY CONNECTÉ" : "NON CONNECTÉ"}</span>
+        <span>Jetons protégés par Windows</span>
+      </footer>
+    </main>
+  );
+}
+
+export default App;
