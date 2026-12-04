@@ -33,7 +33,6 @@ pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
             GlobalSystemMediaTransportControlsSessionPlaybackStatus,
         },
     };
-    use windows_future::IAsyncOperation;
 
     init_mta().map_err(|error| format!("Windows COM initialization failed: {error}"))?;
 
@@ -132,7 +131,7 @@ pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
         .UniversalTime;
 
     let duration_ms = ticks_to_milliseconds(end_ticks.saturating_sub(start_ticks));
-    let raw_position_ms = ticks_to_milliseconds(position_ticks.saturating_sub(start_ticks));
+    let raw_position_ms = ticks_to_milliseconds(position_ticks);
     let is_playing =
         playback_status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
 
