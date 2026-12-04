@@ -1,7 +1,7 @@
 use std::{
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Read},
     net::TcpStream,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -9,15 +9,42 @@ const MAX_REQUEST_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 
-/// Reads one bounded HTTP/1.x request header block from the loopback callback.
-/// The socket timeout bounds how long a client may keep the authentication thread busy.
+/// Reads one bounded HTTP/1.x request within a strict total deadline.
 pub fn read_request(stream: &mut TcpStream) -> io::Result<Option<String>> {
-    stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(READ_TIMEOUT))?;
 
     let cloned = stream.try_clone()?;
-    let mut reader = BufReader::new(cloned);
+    let reader = DeadlineReader {
+        stream: cloned,
+        deadline: Instant::now() + READ_TIMEOUT,
+    };
+
+    let mut reader = BufReader::new(reader);
     read_http_request(&mut reader)
+}
+
+/// Wraps a TCP stream with an absolute read deadline.
+struct DeadlineReader {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let remaining = self
+            .deadline
+            .saturating_duration_since(Instant::now());
+
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "HTTP callback read deadline exceeded",
+            ));
+        }
+
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(buffer)
+    }
 }
 
 fn read_http_request<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
@@ -92,7 +119,12 @@ fn invalid_data(message: &'static str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::{
+        io::{Cursor, Write},
+        net::{TcpListener, TcpStream},
+        thread,
+        time::Instant,
+    };
 
     #[test]
     fn accepts_a_complete_http_callback_request() {
@@ -132,6 +164,42 @@ mod tests {
         let error = read_http_request(&mut Cursor::new(b"GET /callback?code=abc")).unwrap_err();
 
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn rejects_a_slow_request_that_exceeds_the_total_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+
+            let _ = stream.write_all(b"GET /callback?code=a&state=b HTTP/1.1\\r\\n");
+            thread::sleep(Duration::from_millis(100));
+
+            let _ = stream.write_all(b"Host: ");
+            thread::sleep(Duration::from_millis(100));
+
+            let _ = stream.write_all(b"127.0.0.1");
+            thread::sleep(Duration::from_millis(100));
+
+            let _ = stream.write_all(b"\\r\\n\\r\\n");
+        });
+
+        let (stream, _) = listener.accept().unwrap();
+
+        let reader = DeadlineReader {
+            stream,
+            deadline: Instant::now() + Duration::from_millis(250),
+        };
+
+        let start = Instant::now();
+        let result = read_http_request(&mut BufReader::new(reader));
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_millis(600));
+
+        client.join().unwrap();
     }
 
     #[test]
