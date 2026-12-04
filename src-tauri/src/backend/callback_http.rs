@@ -174,7 +174,7 @@ mod tests {
         let client = thread::spawn(move || {
             let mut stream = TcpStream::connect(address).unwrap();
 
-            let _ = stream.write_all(b"GET /callback?code=a&state=b HTTP/1.1\\r\\n");
+            let _ = stream.write_all(b"GET /callback?code=a&state=b HTTP/1.1\r\n");
             thread::sleep(Duration::from_millis(100));
 
             let _ = stream.write_all(b"Host: ");
@@ -183,7 +183,7 @@ mod tests {
             let _ = stream.write_all(b"127.0.0.1");
             thread::sleep(Duration::from_millis(100));
 
-            let _ = stream.write_all(b"\\r\\n\\r\\n");
+            let _ = stream.write_all(b"\r\n\r\n");
         });
 
         let (stream, _) = listener.accept().unwrap();
