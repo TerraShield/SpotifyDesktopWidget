@@ -530,6 +530,48 @@ mod refresh_tests {
     }
 
     #[test]
+    fn disconnect_during_refresh_prevents_stale_tokens_from_being_saved() {
+        let initial =
+            StoredTokens::new("old-access".into(), "old-refresh".into(), 3600).unwrap();
+        let store = MemoryTokenStore::new(initial);
+        let now = unix_timestamp().unwrap() + 3540;
+
+        refresh_if_needed_with(&store, now, |_| {
+            // Simulate the user disconnecting while the HTTP refresh is in flight.
+            assert!(store.clear_if_unchanged(0).unwrap());
+            Ok(TokenResponse {
+                access_token: "stale-access".into(),
+                expires_in: 3600,
+                refresh_token: Some("stale-refresh".into()),
+            })
+        })
+        .unwrap();
+
+        assert!(store.snapshot().is_none());
+    }
+
+    #[test]
+    fn stale_invalid_grant_does_not_clear_a_new_login() {
+        let initial =
+            StoredTokens::new("old-access".into(), "old-refresh".into(), 3600).unwrap();
+        let store = MemoryTokenStore::new(initial);
+        let now = unix_timestamp().unwrap() + 3540;
+
+        let result = refresh_if_needed_with(&store, now, |_| {
+            // Simulate a fresh login replacing the credential before this request fails.
+            let replacement =
+                StoredTokens::new("new-access".into(), "new-refresh".into(), 3600).unwrap();
+            assert!(store.save_if_unchanged(0, &replacement).unwrap());
+            Err(RefreshError::InvalidGrant)
+        });
+
+        assert!(result.is_err());
+        let saved = store.snapshot().unwrap();
+        assert_eq!(saved.access_token(), "new-access");
+        assert_eq!(saved.refresh_token(), "new-refresh");
+    }
+
+    #[test]
     fn valid_token_does_not_trigger_refresh_request() {
         let initial = StoredTokens::new("still-valid".into(), "refresh".into(), 3600).unwrap();
         let store = MemoryTokenStore::new(initial);
