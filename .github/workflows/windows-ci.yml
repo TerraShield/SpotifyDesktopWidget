@@ -7,9 +7,11 @@ on:
       - feature/rust-backend-foundation
       - feature/windows-secure-storage
       - feature/spotify-oauth-pkce
+      - review/recovered-local-commit
   pull_request:
     branches:
       - main
+      - feature/spotify-oauth-pkce
 
 jobs:
   verify:
