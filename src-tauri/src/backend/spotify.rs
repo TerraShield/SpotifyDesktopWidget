@@ -1,4 +1,8 @@
-use super::{error::BackendError, storage::{CredentialStore, StoredTokens}, IntegrationStatus};
+use super::{
+    error::BackendError,
+    storage::{CredentialStore, StoredTokens},
+    IntegrationStatus,
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::{distributions::Alphanumeric, Rng};
 use reqwest::blocking::Client;
@@ -19,7 +23,8 @@ const CLIENT_ID: &str = "decdc6d5198546dfa4aaab08b8d7b034";
 const REDIRECT_URI: &str = "http://127.0.0.1:8888/callback";
 const AUTHORIZATION_ENDPOINT: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_ENDPOINT: &str = "https://accounts.spotify.com/api/token";
-const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing";
+const SCOPES: &str =
+    "user-read-playback-state user-modify-playback-state user-read-currently-playing";
 const REFRESH_MARGIN_SECONDS: u64 = 60;
 const REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -125,7 +130,8 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
 
     let mut authorization_url = Url::parse(AUTHORIZATION_ENDPOINT)
         .map_err(|_| "URL d'autorisation Spotify invalide.".to_string())?;
-    authorization_url.query_pairs_mut()
+    authorization_url
+        .query_pairs_mut()
         .append_pair("client_id", CLIENT_ID)
         .append_pair("response_type", "code")
         .append_pair("redirect_uri", REDIRECT_URI)
@@ -147,15 +153,21 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let mut reader = BufReader::new(
-                    stream.try_clone().map_err(|_| "Erreur du callback local.")?
+                    stream
+                        .try_clone()
+                        .map_err(|_| "Erreur du callback local.")?,
                 );
                 let mut request_line = String::new();
-                reader.read_line(&mut request_line)
+                reader
+                    .read_line(&mut request_line)
                     .map_err(|_| "Requête de callback invalide.")?;
 
                 loop {
                     let mut header = String::new();
-                    if reader.read_line(&mut header).is_err() || header == "\r\n" || header.is_empty() {
+                    if reader.read_line(&mut header).is_err()
+                        || header == "\r\n"
+                        || header.is_empty()
+                    {
                         break;
                     }
                 }
@@ -174,21 +186,34 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
                     callback_url.query_pairs().into_owned().collect();
 
                 if params.get("state").map(String::as_str) != Some(expected_state.as_str()) {
-                    write_http_response(&mut stream, "400 Bad Request", "État OAuth invalide. Vous pouvez fermer cette fenêtre.");
+                    write_http_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        "État OAuth invalide. Vous pouvez fermer cette fenêtre.",
+                    );
                     verifier.zeroize();
                     return Err("La vérification anti-CSRF du callback a échoué.".into());
                 }
 
                 if let Some(error) = params.get("error") {
-                    write_http_response(&mut stream, "200 OK", "Autorisation Spotify refusée. Vous pouvez fermer cette fenêtre.");
+                    write_http_response(
+                        &mut stream,
+                        "200 OK",
+                        "Autorisation Spotify refusée. Vous pouvez fermer cette fenêtre.",
+                    );
                     verifier.zeroize();
                     return Err(format!("Spotify a refusé l'autorisation ({error})."));
                 }
 
-                let code = params.get("code")
+                let code = params
+                    .get("code")
                     .ok_or_else(|| "Le callback Spotify ne contient aucun code.".to_string())?
                     .clone();
-                write_http_response(&mut stream, "200 OK", "Spotify est connecté. Vous pouvez fermer cette fenêtre et revenir au widget.");
+                write_http_response(
+                    &mut stream,
+                    "200 OK",
+                    "Spotify est connecté. Vous pouvez fermer cette fenêtre et revenir au widget.",
+                );
                 break code;
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -204,14 +229,20 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
     let token_result = exchange_code(&callback, &verifier);
     verifier.zeroize();
     let mut tokens = token_result?;
-    let refresh_token = tokens.refresh_token.take()
+    let refresh_token = tokens
+        .refresh_token
+        .take()
         .ok_or_else(|| "Spotify n'a pas fourni de jeton de renouvellement.".to_string())?;
     let stored = StoredTokens::new(
         std::mem::take(&mut tokens.access_token),
         refresh_token,
         tokens.expires_in,
-    ).map_err(|_| "Les jetons reçus de Spotify sont invalides.".to_string())?;
-    store.save_tokens(&stored).map_err(|_| "Impossible d'enregistrer les jetons dans le Gestionnaire d'identifiants Windows.".to_string())
+    )
+    .map_err(|_| "Les jetons reçus de Spotify sont invalides.".to_string())?;
+    store.save_tokens(&stored).map_err(|_| {
+        "Impossible d'enregistrer les jetons dans le Gestionnaire d'identifiants Windows."
+            .to_string()
+    })
 }
 
 fn exchange_code(code: &str, verifier: &str) -> Result<TokenResponse, String> {
@@ -220,7 +251,8 @@ fn exchange_code(code: &str, verifier: &str) -> Result<TokenResponse, String> {
         .build()
         .map_err(|_| "Impossible d'initialiser la connexion sécurisée à Spotify.".to_string())?;
 
-    let response = client.post(TOKEN_ENDPOINT)
+    let response = client
+        .post(TOKEN_ENDPOINT)
         .form(&[
             ("client_id", CLIENT_ID),
             ("grant_type", "authorization_code"),
@@ -232,13 +264,22 @@ fn exchange_code(code: &str, verifier: &str) -> Result<TokenResponse, String> {
         .map_err(|_| "Impossible de contacter le service OAuth Spotify.".to_string())?;
 
     if !response.status().is_success() {
-        return Err(format!("Spotify a rejeté l'échange OAuth (HTTP {}).", response.status().as_u16()));
+        return Err(format!(
+            "Spotify a rejeté l'échange OAuth (HTTP {}).",
+            response.status().as_u16()
+        ));
     }
 
-    let mut tokens: TokenResponse = response.json()
+    let mut tokens: TokenResponse = response
+        .json()
         .map_err(|_| "Réponse OAuth Spotify illisible.".to_string())?;
     if tokens.access_token.trim().is_empty()
-        || tokens.refresh_token.as_deref().unwrap_or("").trim().is_empty()
+        || tokens
+            .refresh_token
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
         || tokens.expires_in == 0
     {
         tokens.access_token.zeroize();
@@ -256,15 +297,19 @@ trait RefreshTokenStore {
 
 impl RefreshTokenStore for CredentialStore {
     fn load(&self) -> Result<Option<StoredTokens>, String> {
-        self.load_tokens().map_err(|_| "Impossible de lire les jetons dans le Gestionnaire d'identifiants Windows.".into())
+        self.load_tokens().map_err(|_| {
+            "Impossible de lire les jetons dans le Gestionnaire d'identifiants Windows.".into()
+        })
     }
 
     fn save(&self, tokens: &StoredTokens) -> Result<(), String> {
-        self.save_tokens(tokens).map_err(|_| "Impossible d'enregistrer les nouveaux jetons Spotify.".into())
+        self.save_tokens(tokens)
+            .map_err(|_| "Impossible d'enregistrer les nouveaux jetons Spotify.".into())
     }
 
     fn clear(&self) -> Result<(), String> {
-        self.clear_tokens().map_err(|_| "Le jeton Spotify est expiré et sa suppression a échoué.".into())
+        self.clear_tokens()
+            .map_err(|_| "Le jeton Spotify est expiré et sa suppression a échoué.".into())
     }
 }
 
@@ -306,13 +351,17 @@ where
         }
     };
 
-    let next_refresh_token = response.refresh_token.take().unwrap_or_else(|| std::mem::take(&mut refresh_token));
+    let next_refresh_token = response
+        .refresh_token
+        .take()
+        .unwrap_or_else(|| std::mem::take(&mut refresh_token));
     refresh_token.zeroize();
     let renewed = StoredTokens::new(
         std::mem::take(&mut response.access_token),
         next_refresh_token,
         response.expires_in,
-    ).map_err(|_| "Spotify a renvoyé des jetons de renouvellement invalides.")?;
+    )
+    .map_err(|_| "Spotify a renvoyé des jetons de renouvellement invalides.")?;
 
     store.save(&renewed)?;
     eprintln!("Spotify access token refreshed successfully.");
@@ -328,20 +377,26 @@ fn request_refreshed_tokens(refresh_token: &str) -> Result<TokenResponse, Refres
     let client = Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|_| RefreshError::Temporary("Impossible d'initialiser le renouvellement Spotify."))?;
+        .map_err(|_| {
+            RefreshError::Temporary("Impossible d'initialiser le renouvellement Spotify.")
+        })?;
 
-    let response = client.post(TOKEN_ENDPOINT)
+    let response = client
+        .post(TOKEN_ENDPOINT)
         .form(&[
             ("client_id", CLIENT_ID),
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
         ])
         .send()
-        .map_err(|_| RefreshError::Temporary("Impossible de contacter Spotify pour renouveler le jeton."))?;
+        .map_err(|_| {
+            RefreshError::Temporary("Impossible de contacter Spotify pour renouveler le jeton.")
+        })?;
 
     if !response.status().is_success() {
         let status = response.status();
-        let error = response.json::<OAuthErrorResponse>()
+        let error = response
+            .json::<OAuthErrorResponse>()
             .ok()
             .and_then(|body| body.error);
 
@@ -349,19 +404,24 @@ fn request_refreshed_tokens(refresh_token: &str) -> Result<TokenResponse, Refres
             return Err(RefreshError::InvalidGrant);
         }
 
-        return Err(RefreshError::Temporary(if status.is_server_error() || status.as_u16() == 429 {
-            "Spotify est temporairement indisponible pour le renouvellement."
-        } else {
-            "Spotify a refusé le renouvellement du jeton."
-        }));
+        return Err(RefreshError::Temporary(
+            if status.is_server_error() || status.as_u16() == 429 {
+                "Spotify est temporairement indisponible pour le renouvellement."
+            } else {
+                "Spotify a refusé le renouvellement du jeton."
+            },
+        ));
     }
 
-    let mut tokens: TokenResponse = response.json()
+    let mut tokens: TokenResponse = response
+        .json()
         .map_err(|_| RefreshError::Temporary("Réponse de renouvellement Spotify illisible."))?;
 
     if tokens.access_token.trim().is_empty() || tokens.expires_in == 0 {
         tokens.access_token.zeroize();
-        return Err(RefreshError::Temporary("Spotify a renvoyé un jeton de renouvellement invalide."));
+        return Err(RefreshError::Temporary(
+            "Spotify a renvoyé un jeton de renouvellement invalide.",
+        ));
     }
 
     Ok(tokens)
@@ -407,7 +467,8 @@ mod refresh_tests {
 
     #[test]
     fn expired_token_is_refreshed_and_new_pair_is_persisted() {
-        let initial = StoredTokens::new("old-access".into(), "stable-refresh".into(), 3600).unwrap();
+        let initial =
+            StoredTokens::new("old-access".into(), "stable-refresh".into(), 3600).unwrap();
         let store = MemoryTokenStore::new(initial);
         let now = unix_timestamp().unwrap() + 3540;
         let mut requested_refresh = String::new();
@@ -419,7 +480,8 @@ mod refresh_tests {
                 expires_in: 3600,
                 refresh_token: Some("rotated-refresh".into()),
             })
-        }).unwrap();
+        })
+        .unwrap();
 
         assert_eq!(requested_refresh, "stable-refresh");
         let saved = store.snapshot().unwrap();
@@ -430,7 +492,8 @@ mod refresh_tests {
 
     #[test]
     fn refresh_token_is_preserved_when_spotify_omits_rotation() {
-        let initial = StoredTokens::new("old-access".into(), "keep-this-refresh".into(), 3600).unwrap();
+        let initial =
+            StoredTokens::new("old-access".into(), "keep-this-refresh".into(), 3600).unwrap();
         let store = MemoryTokenStore::new(initial);
         let now = unix_timestamp().unwrap() + 3540;
 
@@ -440,7 +503,8 @@ mod refresh_tests {
                 expires_in: 3600,
                 refresh_token: None,
             })
-        }).unwrap();
+        })
+        .unwrap();
 
         let saved = store.snapshot().unwrap();
         assert_eq!(saved.access_token(), "new-access");
@@ -457,7 +521,8 @@ mod refresh_tests {
         refresh_if_needed_with(&store, now, |_| {
             called = true;
             Err(RefreshError::Temporary("unexpected request"))
-        }).unwrap();
+        })
+        .unwrap();
 
         assert!(!called);
         assert_eq!(store.snapshot().unwrap().access_token(), "still-valid");
