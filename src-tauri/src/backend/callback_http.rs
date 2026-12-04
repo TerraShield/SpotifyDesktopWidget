@@ -107,7 +107,10 @@ mod tests {
 
     #[test]
     fn rejects_an_oversized_request_line() {
-        let request = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(MAX_REQUEST_LINE_BYTES));
+        let request = format!(
+            "GET /{} HTTP/1.1\r\n\r\n",
+            "a".repeat(MAX_REQUEST_LINE_BYTES)
+        );
         let error = read_http_request(&mut Cursor::new(request.as_bytes())).unwrap_err();
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);

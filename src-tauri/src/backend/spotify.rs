@@ -1,5 +1,6 @@
 use super::{
-    callback_http, error::BackendError,
+    callback_http,
+    error::BackendError,
     storage::{CredentialStore, StoredTokens},
     IntegrationStatus,
 };
