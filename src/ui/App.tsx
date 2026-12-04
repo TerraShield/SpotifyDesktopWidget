@@ -19,6 +19,18 @@ type RuntimeInfo = {
   backend: BackendStatus;
 };
 
+type PlaybackSnapshot = {
+  sourceAppId: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  positionMs: number;
+  isPlaying: boolean;
+  playbackStatus: string;
+  timelineUpdatedAtUnixMs: number | null;
+};
+
 function formatStatus(status: IntegrationStatus): string {
   switch (status) {
     case "ready":
@@ -32,11 +44,21 @@ function formatStatus(status: IntegrationStatus): string {
   }
 }
 
+function formatTime(milliseconds: number): string {
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
 function App() {
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeInfo | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [smtcBusy, setSmtcBusy] = useState(false);
+  const [smtcSnapshot, setSmtcSnapshot] = useState<PlaybackSnapshot | null>(null);
+  const [smtcMessage, setSmtcMessage] = useState<string | null>(null);
 
   async function inspectRuntime() {
     try {
@@ -75,6 +97,21 @@ function App() {
     }
   }
 
+  async function detectWindowsMediaSession() {
+    setSmtcBusy(true);
+    setSmtcMessage(null);
+    try {
+      const snapshot = await invoke<PlaybackSnapshot | null>("detect_windows_media_session");
+      setSmtcSnapshot(snapshot);
+      setSmtcMessage(snapshot ? null : "Aucune session Spotify n'est actuellement exposée par Windows.");
+    } catch (error) {
+      setSmtcSnapshot(null);
+      setSmtcMessage(String(error));
+    } finally {
+      setSmtcBusy(false);
+    }
+  }
+
   useEffect(() => {
     void inspectRuntime();
   }, []);
@@ -93,11 +130,11 @@ function App() {
       </header>
 
       <section className="welcome">
-        <div className="eyebrow">JALON 3 · AUTHENTIFICATION SPOTIFY</div>
+        <div className="eyebrow">JALON 4 · WINDOWS MEDIA SESSION</div>
         <h1>Ton espace musical.</h1>
         <p className="subtitle">
-          Connecte ton compte Spotify. L'autorisation passe par ton navigateur et les jetons
-          restent dans le Gestionnaire d'identifiants Windows, côté Rust.
+          Détection expérimentale de Spotify via Windows Media Session. Cette lecture des métadonnées
+          est indépendante de l'authentification Spotify.
         </p>
 
         <div className="panel-preview">
@@ -128,8 +165,24 @@ function App() {
             <button className="secondary-button" onClick={inspectRuntime}>
               Actualiser le statut
             </button>
+            <button className="secondary-button" onClick={detectWindowsMediaSession} disabled={smtcBusy}>
+              {smtcBusy ? "Détection…" : "Tester la détection Windows"}
+            </button>
           </div>
           {authMessage && <p className="runtime-info">{authMessage}</p>}
+          {smtcMessage && <p className="runtime-info">{smtcMessage}</p>}
+          {smtcSnapshot && (
+            <div className="runtime-info">
+              <p><strong>{smtcSnapshot.title || "Titre inconnu"}</strong> — {smtcSnapshot.artist || "Artiste inconnu"}</p>
+              <p>{smtcSnapshot.album || "Album inconnu"}</p>
+              <p>
+                {smtcSnapshot.isPlaying ? "En lecture" : "En pause"} · {formatTime(smtcSnapshot.positionMs)}
+                {" / "}{formatTime(smtcSnapshot.durationMs)}
+              </p>
+              <p>Session Windows : {smtcSnapshot.sourceAppId}</p>
+              <p>État SMTC : {smtcSnapshot.playbackStatus}</p>
+            </div>
+          )}
           {runtimeInfo && (
             <div className="runtime-info">
               <p>
