@@ -290,25 +290,25 @@ fn exchange_code(code: &str, verifier: &str) -> Result<TokenResponse, String> {
 }
 
 trait RefreshTokenStore {
-    fn load(&self) -> Result<Option<StoredTokens>, String>;
-    fn save(&self, tokens: &StoredTokens) -> Result<(), String>;
-    fn clear(&self) -> Result<(), String>;
+    fn load(&self) -> Result<(Option<StoredTokens>, u64), String>;
+    fn save_if_unchanged(&self, generation: u64, tokens: &StoredTokens) -> Result<bool, String>;
+    fn clear_if_unchanged(&self, generation: u64) -> Result<bool, String>;
 }
 
 impl RefreshTokenStore for CredentialStore {
-    fn load(&self) -> Result<Option<StoredTokens>, String> {
-        self.load_tokens().map_err(|_| {
+    fn load(&self) -> Result<(Option<StoredTokens>, u64), String> {
+        self.load_tokens_versioned().map_err(|_| {
             "Impossible de lire les jetons dans le Gestionnaire d'identifiants Windows.".into()
         })
     }
 
-    fn save(&self, tokens: &StoredTokens) -> Result<(), String> {
-        self.save_tokens(tokens)
+    fn save_if_unchanged(&self, generation: u64, tokens: &StoredTokens) -> Result<bool, String> {
+        self.save_tokens_if_generation(generation, tokens)
             .map_err(|_| "Impossible d'enregistrer les nouveaux jetons Spotify.".into())
     }
 
-    fn clear(&self) -> Result<(), String> {
-        self.clear_tokens()
+    fn clear_if_unchanged(&self, generation: u64) -> Result<bool, String> {
+        self.clear_tokens_if_generation(generation)
             .map_err(|_| "Le jeton Spotify est expiré et sa suppression a échoué.".into())
     }
 }
@@ -326,7 +326,7 @@ fn refresh_if_needed_with<F>(
 where
     F: FnMut(&str) -> Result<TokenResponse, RefreshError>,
 {
-    let tokens = store.load()?;
+    let (tokens, generation) = store.load()?;
     let Some(tokens) = tokens else {
         return Ok(());
     };
@@ -342,7 +342,7 @@ where
         Ok(response) => response,
         Err(RefreshError::InvalidGrant) => {
             refresh_token.zeroize();
-            store.clear()?;
+            let _ = store.clear_if_unchanged(generation)?;
             return Err("Le jeton de renouvellement Spotify a expiré ou a été révoqué. Reconnectez votre compte.".into());
         }
         Err(RefreshError::Temporary(message)) => {
@@ -363,7 +363,10 @@ where
     )
     .map_err(|_| "Spotify a renvoyé des jetons de renouvellement invalides.")?;
 
-    store.save(&renewed)?;
+    if !store.save_if_unchanged(generation, &renewed)? {
+        eprintln!("Discarded stale Spotify token refresh after credentials changed.");
+        return Ok(());
+    }
     eprintln!("Spotify access token refreshed successfully.");
     Ok(())
 }
@@ -432,16 +435,16 @@ mod refresh_tests {
     use super::*;
     use std::sync::Mutex;
 
-    struct MemoryTokenStore(Mutex<Option<StoredTokens>>);
+    struct MemoryTokenStore(Mutex<(Option<StoredTokens>, u64)>);
 
     impl MemoryTokenStore {
         fn new(tokens: StoredTokens) -> Self {
-            Self(Mutex::new(Some(tokens)))
+            Self(Mutex::new((Some(tokens), 0)))
         }
 
         fn snapshot(&self) -> Option<StoredTokens> {
             let guard = self.0.lock().unwrap();
-            guard.as_ref().map(|tokens| {
+            guard.0.as_ref().map(|tokens| {
                 let encoded = serde_json::to_string(tokens).unwrap();
                 serde_json::from_str(&encoded).unwrap()
             })
@@ -449,19 +452,34 @@ mod refresh_tests {
     }
 
     impl RefreshTokenStore for MemoryTokenStore {
-        fn load(&self) -> Result<Option<StoredTokens>, String> {
-            Ok(self.snapshot())
+        fn load(&self) -> Result<(Option<StoredTokens>, u64), String> {
+            let guard = self.0.lock().unwrap();
+            let tokens = guard.0.as_ref().map(|tokens| {
+                let encoded = serde_json::to_string(tokens).unwrap();
+                serde_json::from_str(&encoded).unwrap()
+            });
+            Ok((tokens, guard.1))
         }
 
-        fn save(&self, tokens: &StoredTokens) -> Result<(), String> {
+        fn save_if_unchanged(&self, generation: u64, tokens: &StoredTokens) -> Result<bool, String> {
+            let mut guard = self.0.lock().unwrap();
+            if guard.1 != generation {
+                return Ok(false);
+            }
             let encoded = serde_json::to_string(tokens).unwrap();
-            *self.0.lock().unwrap() = Some(serde_json::from_str(&encoded).unwrap());
-            Ok(())
+            guard.0 = Some(serde_json::from_str(&encoded).unwrap());
+            guard.1 = guard.1.wrapping_add(1);
+            Ok(true)
         }
 
-        fn clear(&self) -> Result<(), String> {
-            *self.0.lock().unwrap() = None;
-            Ok(())
+        fn clear_if_unchanged(&self, generation: u64) -> Result<bool, String> {
+            let mut guard = self.0.lock().unwrap();
+            if guard.1 != generation {
+                return Ok(false);
+            }
+            guard.0 = None;
+            guard.1 = guard.1.wrapping_add(1);
+            Ok(true)
         }
     }
 
