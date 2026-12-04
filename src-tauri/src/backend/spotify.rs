@@ -1,5 +1,5 @@
 use super::{
-    error::BackendError,
+    callback_http, error::BackendError,
     storage::{CredentialStore, StoredTokens},
     IntegrationStatus,
 };
@@ -9,7 +9,7 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::Write,
     net::TcpListener,
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -152,36 +152,42 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
 
         match listener.accept() {
             Ok((mut stream, _)) => {
-                let mut reader = BufReader::new(
-                    stream
-                        .try_clone()
-                        .map_err(|_| "Erreur du callback local.")?,
-                );
-                let mut request_line = String::new();
-                reader
-                    .read_line(&mut request_line)
-                    .map_err(|_| "Requête de callback invalide.")?;
-
-                loop {
-                    let mut header = String::new();
-                    if reader.read_line(&mut header).is_err()
-                        || header == "\r\n"
-                        || header.is_empty()
-                    {
-                        break;
+                let request_line = match callback_http::read_request(&mut stream) {
+                    Ok(Some(request_line)) => request_line,
+                    Ok(None) | Err(_) => {
+                        write_http_response(
+                            &mut stream,
+                            "400 Bad Request",
+                            "Requête de callback incomplète ou invalide. Vous pouvez fermer cette fenêtre.",
+                        );
+                        continue;
                     }
-                }
+                };
 
                 let mut parts = request_line.split_whitespace();
                 let method = parts.next().unwrap_or("");
                 let target = parts.next().unwrap_or("");
-                if method != "GET" || !target.starts_with("/callback?") {
+                let version = parts.next().unwrap_or("");
+                if method != "GET"
+                    || !target.starts_with("/callback?")
+                    || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
+                    || parts.next().is_some()
+                {
                     write_http_response(&mut stream, "404 Not Found", "Callback non reconnu.");
                     continue;
                 }
 
-                let callback_url = Url::parse(&format!("http://127.0.0.1{target}"))
-                    .map_err(|_| "URL de callback invalide.")?;
+                let callback_url = match Url::parse(&format!("http://127.0.0.1{target}")) {
+                    Ok(url) if url.path() == "/callback" => url,
+                    _ => {
+                        write_http_response(
+                            &mut stream,
+                            "400 Bad Request",
+                            "URL de callback invalide. Vous pouvez fermer cette fenêtre.",
+                        );
+                        continue;
+                    }
+                };
                 let params: std::collections::HashMap<String, String> =
                     callback_url.query_pairs().into_owned().collect();
 
@@ -191,8 +197,7 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
                         "400 Bad Request",
                         "État OAuth invalide. Vous pouvez fermer cette fenêtre.",
                     );
-                    verifier.zeroize();
-                    return Err("La vérification anti-CSRF du callback a échoué.".into());
+                    continue;
                 }
 
                 if let Some(error) = params.get("error") {
@@ -205,10 +210,17 @@ fn authorize(store: &CredentialStore) -> Result<(), String> {
                     return Err(format!("Spotify a refusé l'autorisation ({error})."));
                 }
 
-                let code = params
-                    .get("code")
-                    .ok_or_else(|| "Le callback Spotify ne contient aucun code.".to_string())?
-                    .clone();
+                let code = match params.get("code") {
+                    Some(code) if !code.is_empty() => code.clone(),
+                    _ => {
+                        write_http_response(
+                            &mut stream,
+                            "400 Bad Request",
+                            "Le callback Spotify ne contient aucun code valide.",
+                        );
+                        continue;
+                    }
+                };
                 write_http_response(
                     &mut stream,
                     "200 OK",
