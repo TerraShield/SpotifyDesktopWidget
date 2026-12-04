@@ -461,7 +461,11 @@ mod refresh_tests {
             Ok((tokens, guard.1))
         }
 
-        fn save_if_unchanged(&self, generation: u64, tokens: &StoredTokens) -> Result<bool, String> {
+        fn save_if_unchanged(
+            &self,
+            generation: u64,
+            tokens: &StoredTokens,
+        ) -> Result<bool, String> {
             let mut guard = self.0.lock().unwrap();
             if guard.1 != generation {
                 return Ok(false);
@@ -531,8 +535,7 @@ mod refresh_tests {
 
     #[test]
     fn disconnect_during_refresh_prevents_stale_tokens_from_being_saved() {
-        let initial =
-            StoredTokens::new("old-access".into(), "old-refresh".into(), 3600).unwrap();
+        let initial = StoredTokens::new("old-access".into(), "old-refresh".into(), 3600).unwrap();
         let store = MemoryTokenStore::new(initial);
         let now = unix_timestamp().unwrap() + 3540;
 
@@ -552,8 +555,7 @@ mod refresh_tests {
 
     #[test]
     fn stale_invalid_grant_does_not_clear_a_new_login() {
-        let initial =
-            StoredTokens::new("old-access".into(), "old-refresh".into(), 3600).unwrap();
+        let initial = StoredTokens::new("old-access".into(), "old-refresh".into(), 3600).unwrap();
         let store = MemoryTokenStore::new(initial);
         let now = unix_timestamp().unwrap() + 3540;
 
