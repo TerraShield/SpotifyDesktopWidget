@@ -26,7 +26,9 @@ impl StoredTokens {
         expires_in: u64,
     ) -> Result<Self, BackendError> {
         if access_token.trim().is_empty() || refresh_token.trim().is_empty() || expires_in == 0 {
-            return Err(BackendError::InvalidInput("OAuth tokens or expiry cannot be empty"));
+            return Err(BackendError::InvalidInput(
+                "OAuth tokens or expiry cannot be empty",
+            ));
         }
 
         let now = unix_timestamp()?;
@@ -104,9 +106,11 @@ impl CredentialStore {
         let mut serialized = serde_json::to_string(tokens)
             .map_err(|_| BackendError::OperationFailed("Could not encode OAuth credentials"))?;
 
-        let result = entry
-            .set_password(&serialized)
-            .map_err(|_| BackendError::OperationFailed("Could not save credentials to Windows Credential Manager"));
+        let result = entry.set_password(&serialized).map_err(|_| {
+            BackendError::OperationFailed(
+                "Could not save credentials to Windows Credential Manager",
+            )
+        });
 
         serialized.zeroize();
         result
@@ -182,7 +186,8 @@ mod tests {
 
     #[test]
     fn token_pair_and_expiry_round_trip() {
-        let tokens = StoredTokens::new("access-value".into(), "refresh-value".into(), 3600).unwrap();
+        let tokens =
+            StoredTokens::new("access-value".into(), "refresh-value".into(), 3600).unwrap();
         let encoded = serde_json::to_string(&tokens).unwrap();
         let decoded: StoredTokens = serde_json::from_str(&encoded).unwrap();
 
@@ -193,7 +198,8 @@ mod tests {
 
     #[test]
     fn expiry_can_be_simulated_without_waiting_for_real_time() {
-        let tokens = StoredTokens::new("access-value".into(), "refresh-value".into(), 3600).unwrap();
+        let tokens =
+            StoredTokens::new("access-value".into(), "refresh-value".into(), 3600).unwrap();
         let now = super::unix_timestamp().unwrap();
 
         assert!(!tokens.expires_soon_at(now, 60));
@@ -204,8 +210,9 @@ mod tests {
     #[test]
     fn legacy_credentials_without_expiry_are_refreshed() {
         let decoded: StoredTokens = serde_json::from_str(
-            r#"{"access_token":"access-value","refresh_token":"refresh-value"}"#
-        ).unwrap();
+            r#"{"access_token":"access-value","refresh_token":"refresh-value"}"#,
+        )
+        .unwrap();
 
         assert!(decoded.expires_soon(60));
     }

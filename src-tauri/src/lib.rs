@@ -4,9 +4,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    Manager,
-    State,
-    WindowEvent,
+    Manager, State, WindowEvent,
 };
 
 #[tauri::command]
@@ -28,8 +26,7 @@ fn start_spotify_auth(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn disconnect_spotify(state: State<'_, backend::AppState>) -> Result<(), String> {
-    backend::spotify::disconnect(&state.credential_store)
-        .map_err(|error| error.to_string())
+    backend::spotify::disconnect(&state.credential_store).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -96,7 +93,8 @@ pub fn run() {
         .setup(|app| {
             backend::spotify::start_refresh_worker(app.handle().clone());
 
-            let show_item = MenuItem::with_id(app, "show", "Afficher le widget", true, None::<&str>)?;
+            let show_item =
+                MenuItem::with_id(app, "show", "Afficher le widget", true, None::<&str>)?;
             let hide_item = MenuItem::with_id(app, "hide", "Masquer", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &hide_item, &quit_item])?;

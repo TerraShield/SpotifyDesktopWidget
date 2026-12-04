@@ -69,7 +69,9 @@ mod tests {
         assert_eq!(status.version, env!("CARGO_PKG_VERSION"));
         assert!(matches!(
             status.spotify_auth,
-            IntegrationStatus::NotConfigured | IntegrationStatus::Ready | IntegrationStatus::Unavailable
+            IntegrationStatus::NotConfigured
+                | IntegrationStatus::Ready
+                | IntegrationStatus::Unavailable
         ));
         assert!(matches!(status.playback, IntegrationStatus::NotImplemented));
         assert!(matches!(status.lyrics, IntegrationStatus::NotImplemented));
