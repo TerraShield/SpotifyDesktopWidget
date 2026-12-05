@@ -88,6 +88,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
   async function loadPlaylists(reset: boolean) {
     setBusy(true);
     setError(null);
+    setActionError(null);
     setMessage(null);
     const offset = reset ? 0 : playlists.length;
     try {
@@ -104,6 +105,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
   async function loadSavedTracks(reset: boolean) {
     setBusy(true);
     setError(null);
+    setActionError(null);
     setMessage(null);
     const offset = reset ? 0 : savedTracks.length;
     try {
@@ -121,6 +123,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
   async function loadPlaylistItems(playlist: Playlist, reset: boolean) {
     setBusy(true);
     setError(null);
+    setActionError(null);
     setMessage(null);
     const offset = reset ? 0 : playlistItems.length;
     try {
@@ -161,6 +164,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
   }
 
   async function openInSpotify(uri: string) {
+    setActionError(null);
     try {
       await invoke("spotify_open_content", { uri });
     } catch (reason) {
