@@ -102,8 +102,6 @@ where
     };
 
     let mut subscribed_session: Option<SessionSubscription> = None;
-    let mut last_snapshot: Option<PlaybackSnapshot> = None;
-
     // Initial read, then event-driven refreshes with a five-second safety net.
     let mut should_refresh = true;
     loop {
@@ -129,16 +127,8 @@ where
 
         match read_spotify_session() {
             Ok(snapshot) => {
-                if !snapshots_equivalent(last_snapshot.as_ref(), snapshot.as_ref()) {
-                    on_update(snapshot.clone());
-                    last_snapshot = snapshot;
-                } else if let (Some(previous), Some(current)) =
-                    (last_snapshot.as_mut(), snapshot.as_ref())
-                {
-                    // Keep the worker's timeline fresh without emitting on every poll.
-                    previous.position_ms = current.position_ms;
-                    previous.timeline_updated_at_unix_ms = current.timeline_updated_at_unix_ms;
-                }
+                // Emit on every event or reconciliation tick so the UI's progress stays fresh.
+                on_update(snapshot);
             }
             Err(error) => eprintln!("SMTC snapshot refresh failed: {error}"),
         }
@@ -285,32 +275,5 @@ where
     Err("Windows media session monitoring is only available on Windows.".into())
 }
 
-#[cfg(not(windows))]
-fn refresh_session_subscription(
-    _manager: &(),
-    _sender: &Sender<()>,
-    _current: &mut Option<()>,
-) -> Result<(), String> {
-    Err("Windows media session monitoring is only available on Windows.".into())
-}
-
-#[cfg(windows)]
-fn snapshots_equivalent(
-    previous: Option<&PlaybackSnapshot>,
-    current: Option<&PlaybackSnapshot>,
-) -> bool {
-    match (previous, current) {
-        (None, None) => true,
-        (Some(left), Some(right)) => {
-            left.source_app_id == right.source_app_id
-                && left.title == right.title
-                && left.artist == right.artist
-                && left.album == right.album
-                && left.duration_ms == right.duration_ms
-                && left.is_playing == right.is_playing
-        }
-        _ => false,
-    }
-}
 
 use std::sync::mpsc::TryRecvError;
