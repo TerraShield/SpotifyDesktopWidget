@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LibraryPanel } from "./LibraryPanel";
 
 type IntegrationStatus = "not_implemented" | "not_configured" | "ready" | "unavailable";
@@ -250,6 +251,14 @@ function App() {
           <span className="brand-mark">♫</span>
           <span className="brand-name">Spotify Desktop Widget</span>
         </div>
+        <div
+          className="titlebar-drag-area"
+          data-tauri-drag-region
+          onMouseDown={(event) => {
+            if (event.button === 0) void getCurrentWindow().startDragging();
+          }}
+          aria-hidden="true"
+        />
         <div className="header-actions">
           <div className={"connection-state " + (spotifyConnected ? "is-connected" : "")}>
             <span className="connection-dot" />

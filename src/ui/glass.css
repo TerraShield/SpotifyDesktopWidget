@@ -35,6 +35,8 @@ button { font: inherit; }
   user-select: none; backdrop-filter: blur(18px);
 }
 .brand { display: flex; align-items: center; gap: 10px; color: #dce5ef; font-size: 12px; letter-spacing: .015em; }
+.titlebar-drag-area { align-self: stretch; flex: 1; min-width: 24px; cursor: grab; -webkit-app-region: drag; }
+.titlebar-drag-area:active { cursor: grabbing; }
 .brand-mark {
   display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid rgba(190,215,240,.24);
   border-radius: 8px; color: #d8e8f7; background: linear-gradient(145deg,rgba(174,204,232,.24),rgba(90,119,151,.12));
