@@ -172,6 +172,9 @@ fn set_retracted_window(
     let monitor_size = monitor.size();
 
     window
+        .set_min_size(PhysicalSize::new(1, 1))
+        .map_err(|error| error.to_string())?;
+    window
         .set_always_on_top(true)
         .map_err(|error| error.to_string())?;
     window
