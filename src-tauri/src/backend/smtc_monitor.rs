@@ -5,7 +5,7 @@
 
 use crate::backend::smtc::{read_spotify_session, PlaybackSnapshot};
 use std::{
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -80,18 +80,18 @@ where
         .join()
         .map_err(|error| format!("Windows media session request failed: {error}"))?;
 
-    let (signal_sender, signal_receiver) = mpsc::channel();
+    let (signal_sender, signal_receiver) = mpsc::sync_channel(1);
     let sessions_sender = signal_sender.clone();
     let sessions_token = manager
         .SessionsChanged(TypedEventHandler::new(move |_, _| {
-            let _ = sessions_sender.send(());
+            let _ = sessions_sender.try_send(());
             Ok(())
         }))
         .map_err(|error| format!("Could not subscribe to Windows session changes: {error}"))?;
 
     let current_sender = signal_sender.clone();
     let current_token = match manager.CurrentSessionChanged(TypedEventHandler::new(move |_, _| {
-        let _ = current_sender.send(());
+        let _ = current_sender.try_send(());
         Ok(())
     })) {
         Ok(token) => token,
@@ -148,7 +148,7 @@ where
 #[cfg(windows)]
 fn refresh_session_subscription(
     manager: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager,
-    sender: &Sender<()>,
+    sender: &SyncSender<()>,
     current: &mut Option<SessionSubscription>,
 ) -> Result<(), String> {
     use windows::{
@@ -196,14 +196,14 @@ fn refresh_session_subscription(
     let media_sender = sender.clone();
     let media_token = session
         .MediaPropertiesChanged(TypedEventHandler::new(move |_, _| {
-            let _ = media_sender.send(());
+            let _ = media_sender.try_send(());
             Ok(())
         }))
         .map_err(|error| format!("Could not subscribe to media-property changes: {error}"))?;
 
     let playback_sender = sender.clone();
     let playback_token = match session.PlaybackInfoChanged(TypedEventHandler::new(move |_, _| {
-        let _ = playback_sender.send(());
+        let _ = playback_sender.try_send(());
         Ok(())
     })) {
         Ok(token) => token,
@@ -216,7 +216,7 @@ fn refresh_session_subscription(
     let timeline_sender = sender.clone();
     let timeline_token = match session.TimelinePropertiesChanged(TypedEventHandler::new(
         move |_, _| {
-            let _ = timeline_sender.send(());
+            let _ = timeline_sender.try_send(());
             Ok(())
         },
     )) {
@@ -275,5 +275,3 @@ where
     Err("Windows media session monitoring is only available on Windows.".into())
 }
 
-
-use std::sync::mpsc::TryRecvError;
