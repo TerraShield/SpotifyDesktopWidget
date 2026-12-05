@@ -192,8 +192,9 @@ mod native_window_events {
     use tauri::{AppHandle, Emitter, Manager};
     use windows::Win32::{
         Foundation::HWND,
-        UI::Accessibility::{
-            SetWinEventHook, HWINEVENTHOOK, EVENT_SYSTEM_MOVESIZEEND, WINEVENT_OUTOFCONTEXT,
+        UI::{
+            Accessibility::{SetWinEventHook, HWINEVENTHOOK},
+            WindowsAndMessaging::{EVENT_SYSTEM_MOVESIZEEND, WINEVENT_OUTOFCONTEXT},
         },
     };
 
