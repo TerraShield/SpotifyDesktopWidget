@@ -84,32 +84,122 @@ h1 { margin: 13px 0 9px; font-size: clamp(30px, 4vw, 43px); letter-spacing: -.04
 
 .panel-preview {
   display: grid;
-  grid-template-columns: minmax(190px, .82fr) minmax(280px, 1.18fr);
+  grid-template-columns: minmax(260px, .92fr) minmax(280px, 1.08fr);
+  align-items: stretch;
   gap: 14px;
   margin-top: 30px;
 }
 .preview-card {
-  min-height: 205px;
+  min-height: 270px;
   padding: 18px;
   border: 1px solid rgba(255,255,255,.09);
   border-radius: 15px;
   background: linear-gradient(145deg, rgba(255,255,255,.055), rgba(255,255,255,.018));
 }
 .card-label { margin-bottom: 18px; }
+
+.track-overview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
 .disc-placeholder {
-  width: 76px;
-  height: 76px;
+  width: 88px;
+  height: 88px;
+  flex: 0 0 88px;
   display: grid;
   place-items: center;
-  margin-bottom: 12px;
   border-radius: 12px;
   background: linear-gradient(145deg, #4d6658, #202c29);
   color: #d6f5dc;
-  font-size: 35px;
+  font-size: 39px;
 }
-.player-card strong { display: block; font-size: 13px; }
-.player-card > span { display: block; margin-top: 4px; color: #898995; font-size: 11px; }
-.lyrics-lines { display: flex; flex-direction: column; gap: 15px; padding-top: 12px; }
+.track-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.track-copy strong {
+  overflow: hidden;
+  color: #f2f1f5;
+  font-size: 15px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+}
+.track-copy span {
+  overflow: hidden;
+  color: #a4a3ae;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-copy .track-album { color: #777783; font-size: 10px; }
+
+.progress-section { margin-top: 25px; }
+.progress-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgba(255,255,255,.12);
+}
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: #b6f2c5;
+  transition: width .25s linear;
+}
+.progress-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 7px;
+  color: #858490;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.player-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 17px;
+  margin-top: 18px;
+}
+.transport-button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  color: #e7e6ec;
+  background: transparent;
+  font-size: 17px;
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease;
+}
+.transport-button:hover:not(:disabled) {
+  background: rgba(255,255,255,.1);
+  transform: scale(1.06);
+}
+.transport-button.primary {
+  width: 43px;
+  height: 43px;
+  color: #111714;
+  background: #b6f2c5;
+  font-size: 18px;
+}
+.transport-button:disabled { opacity: .35; cursor: not-allowed; }
+.player-feedback {
+  min-height: 15px;
+  margin-top: 13px;
+  color: #a4c9ad;
+  font-size: 10px;
+  text-align: center;
+}
+.session-meta {
+  margin-top: 7px;
+  color: #686873;
+  font-size: 9px;
+  text-align: center;
+}
+
+.lyrics-lines { display: flex; flex-direction: column; gap: 15px; padding-top: 30px; }
 .lyrics-lines span { font-size: 13px; }
 .lyrics-lines strong { font-size: 17px; color: #c5f3d0; font-weight: 600; }
 .muted-line { color: #73737f; }
@@ -124,11 +214,12 @@ h1 { margin: 13px 0 9px; font-size: clamp(30px, 4vw, 43px); letter-spacing: -.04
   font-size: 11px;
   cursor: pointer;
 }
- .secondary-button:hover { background: rgba(255,255,255,.1); }
+.secondary-button:hover { background: rgba(255,255,255,.1); }
 .secondary-button:disabled { opacity: .55; cursor: wait; }
 .auth-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .runtime-info, .runtime-error { font-size: 10px; color: #a6dcb2; }
+.runtime-info p { margin: 5px 0; }
 .runtime-error { color: #ff9a9a; }
 
 footer {
@@ -144,5 +235,5 @@ footer {
   .welcome { width: calc(100% - 36px); padding: 28px 0; }
   .panel-preview { grid-template-columns: 1fr; }
   .preview-card { min-height: 155px; }
-  .disc-placeholder { width: 54px; height: 54px; font-size: 26px; }
+  .disc-placeholder { width: 64px; height: 64px; flex-basis: 64px; font-size: 29px; }
 }
