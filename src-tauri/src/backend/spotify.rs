@@ -94,6 +94,19 @@ pub fn start_refresh_worker(app: AppHandle) {
     });
 }
 
+/// Refreshes credentials when needed and returns a short-lived access-token copy.
+pub(crate) fn fresh_access_token(
+    store: &CredentialStore,
+) -> Result<zeroize::Zeroizing<String>, String> {
+    refresh_if_needed(store)?;
+    let tokens = store
+        .load_tokens()
+        .map_err(|_| "Impossible de lire les jetons Spotify dans le Gestionnaire d'identifiants Windows.")?
+        .ok_or_else(|| "Connecte d'abord ton compte Spotify.".to_string())?;
+
+    Ok(zeroize::Zeroizing::new(tokens.access_token().to_owned()))
+}
+
 pub fn disconnect(store: &CredentialStore) -> Result<(), BackendError> {
     store.clear_tokens()
 }
