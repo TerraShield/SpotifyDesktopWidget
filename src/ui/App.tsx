@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -118,6 +119,60 @@ function LyricsPanel({ snapshot }: { snapshot: PlaybackSnapshot | null }) {
       <div className="lyrics-footer">
         <span>ORIGINAL</span>
         <span>ROMANISATION · AUTO</span>
+      </div>
+    </section>
+  );
+}
+
+
+type WindowMode = "normal" | "retracting" | "compact" | "expanded" | "restoring";
+type SavedWindowGeometry = { x: number; y: number; width: number; height: number };
+
+type MiniPlayerProps = {
+  mode: Exclude<WindowMode, "normal" | "restoring">;
+  snapshot: PlaybackSnapshot | null;
+  currentPositionMs: number;
+  progressPercent: number;
+  connected: boolean;
+  busy: boolean;
+  onCommand: (command: PlaybackCommand) => void;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+};
+
+function MiniPlayer(props: MiniPlayerProps) {
+  const snapshot = props.snapshot;
+  const disabled = !props.connected || props.busy;
+  const expanded = props.mode === "expanded";
+
+  return (
+    <section
+      className={"mini-player " + (expanded ? "is-expanded" : "is-compact")}
+      onMouseEnter={props.onMouseEnter}
+      onMouseLeave={props.onMouseLeave}
+      aria-label="Mini-lecteur Spotify"
+    >
+      <div className="mini-player-main">
+        <div className="mini-player-artwork" aria-hidden="true">♫</div>
+        <div className="mini-player-track">
+          <strong title={snapshot?.title || "Aucun morceau détecté"}>{snapshot?.title || "Aucun morceau détecté"}</strong>
+          <span title={snapshot?.artist || "En attente de Spotify"}>{snapshot?.artist || "En attente de Spotify"}</span>
+          {expanded && snapshot?.album ? <small title={snapshot.album}>{snapshot.album}</small> : null}
+        </div>
+        <div className="mini-player-controls" aria-label="Contrôles de lecture">
+          <button disabled={disabled} aria-label="Morceau précédent" title="Précédent" onClick={() => props.onCommand("spotify_previous_track")}>|◀</button>
+          <button className="mini-player-play" disabled={disabled} aria-label={snapshot?.isPlaying ? "Mettre en pause" : "Reprendre la lecture"} title={snapshot?.isPlaying ? "Pause" : "Lecture"} onClick={() => props.onCommand(snapshot?.isPlaying ? "spotify_pause_playback" : "spotify_resume_playback")}>{snapshot?.isPlaying ? "Ⅱ" : "▶"}</button>
+          <button disabled={disabled} aria-label="Morceau suivant" title="Suivant" onClick={() => props.onCommand("spotify_next_track")}>▶|</button>
+        </div>
+      </div>
+      {expanded ? (
+        <div className="mini-player-expanded-meta">
+          <span>{formatTime(props.currentPositionMs)}</span>
+          <span>{snapshot && snapshot.durationMs > 0 ? formatTime(snapshot.durationMs) : "--:--"}</span>
+        </div>
+      ) : null}
+      <div className="mini-player-progress" role="progressbar" aria-label="Progression du morceau" aria-valuemin={0} aria-valuemax={snapshot?.durationMs || 0} aria-valuenow={props.currentPositionMs}>
+        <div style={{ width: String(props.progressPercent) + "%" }} />
       </div>
     </section>
   );
