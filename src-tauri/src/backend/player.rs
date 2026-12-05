@@ -1,5 +1,5 @@
 use super::{spotify, storage::CredentialStore};
-use reqwest::{blocking::Client, Method, StatusCode};
+use reqwest::{blocking::Client, header::CONTENT_LENGTH, Method, StatusCode};
 use std::time::Duration;
 
 const PLAYER_API_BASE: &str = "https://api.spotify.com/v1/me/player";
@@ -69,6 +69,10 @@ fn send_command(store: &CredentialStore, command: PlaybackCommand) -> Result<(),
             format!("{PLAYER_API_BASE}/{}", command.endpoint()),
         )
         .bearer_auth(access_token.as_str())
+        // Spotify's player endpoints accept an empty payload, but the request
+        // must still carry an explicit length for servers requiring it.
+        .header(CONTENT_LENGTH, "0")
+        .body("")
         .send()
         .map_err(|_| format!("Impossible de contacter Spotify pour {}.", command.label()))?;
 
