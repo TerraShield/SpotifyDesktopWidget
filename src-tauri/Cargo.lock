@@ -3244,6 +3244,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "url",
+ "windows",
+ "windows-future",
  "zeroize",
 ]
 

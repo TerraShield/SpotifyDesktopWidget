@@ -31,9 +31,7 @@ struct DeadlineReader {
 
 impl Read for DeadlineReader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let remaining = self
-            .deadline
-            .saturating_duration_since(Instant::now());
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
 
         if remaining.is_zero() {
             return Err(io::Error::new(

@@ -31,7 +31,7 @@ pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
             GlobalSystemMediaTransportControlsSessionManager,
             GlobalSystemMediaTransportControlsSessionPlaybackStatus,
         },
-        Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
+        Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED},
     };
 
     // WinRT calls require COM initialization on the calling thread.
@@ -148,8 +148,7 @@ pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
         .filter(|age| *age >= 0)
         .map(|age| age as u64);
 
-    let position_ms =
-        interpolate_position_ms(raw_position_ms, duration_ms, is_playing, age_ms);
+    let position_ms = interpolate_position_ms(raw_position_ms, duration_ms, is_playing, age_ms);
 
     Ok(Some(PlaybackSnapshot {
         source_app_id,
@@ -215,13 +214,11 @@ fn interpolate_position_ms(
         0
     };
 
-    position_ms
-        .saturating_add(elapsed)
-        .min(if duration_ms > 0 {
-            duration_ms
-        } else {
-            u64::MAX
-        })
+    position_ms.saturating_add(elapsed).min(if duration_ms > 0 {
+        duration_ms
+    } else {
+        u64::MAX
+    })
 }
 
 #[cfg(test)]
