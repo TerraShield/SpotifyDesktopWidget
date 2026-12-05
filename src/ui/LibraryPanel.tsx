@@ -144,7 +144,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
   }
 
   async function playTrack(track: SpotifyTrack) {
-    if (!track.uri || track.isPlayable === false || track.type === "episode") return;
+    if (!track.uri?.startsWith("spotify:track:") || track.isPlayable === false || track.type === "episode") return;
     setPlayingUri(track.uri);
     setError(null);
     setMessage(null);
@@ -183,7 +183,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
       );
     }
 
-    const canPlay = Boolean(track.uri)
+    const canPlay = Boolean(track.uri?.startsWith("spotify:track:"))
       && track.isPlayable !== false
       && track.type !== "episode";
 
@@ -202,7 +202,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
           <small>{trackSubtitle(track)}{track.album?.name ? ` · ${track.album.name}` : ""}</small>
         </span>
         <span className="library-track-duration">{formatDuration(track.durationMs)}</span>
-        {track.uri && (
+        {track.uri?.startsWith("spotify:track:") && (
           <button
             className="library-open-link"
             title="Ouvrir dans Spotify"
