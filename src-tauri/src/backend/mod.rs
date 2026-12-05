@@ -2,6 +2,7 @@ pub mod callback_http;
 pub mod error;
 pub mod lyrics;
 pub mod smtc;
+pub mod smtc_monitor;
 pub mod spotify;
 pub mod storage;
 
