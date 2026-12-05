@@ -154,6 +154,51 @@ fn start_custom_window_drag(
 }
 
 #[tauri::command]
+fn set_retracted_window(
+    window: tauri::WebviewWindow,
+    height: u32,
+) -> Result<(), String> {
+    use tauri::{PhysicalPosition, PhysicalSize};
+
+    let monitor = match window.current_monitor().map_err(|error| error.to_string())? {
+        Some(monitor) => monitor,
+        None => window
+            .primary_monitor()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "No display monitor is available.".to_string())?,
+    };
+
+    let monitor_position = monitor.position();
+    let monitor_size = monitor.size();
+
+    window
+        .set_always_on_top(true)
+        .map_err(|error| error.to_string())?;
+    window
+        .set_resizable(false)
+        .map_err(|error| error.to_string())?;
+    window
+        .set_size(PhysicalSize::new(monitor_size.width, height))
+        .map_err(|error| error.to_string())?;
+    window
+        .set_position(PhysicalPosition::new(
+            monitor_position.x,
+            monitor_position.y,
+        ))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn restore_normal_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .set_always_on_top(false)
+        .map_err(|error| error.to_string())?;
+    window
+        .set_resizable(true)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|error| error.to_string())
 }
@@ -362,6 +407,8 @@ pub fn run() {
             start_smtc_monitor,
             stop_smtc_monitor,
             start_custom_window_drag,
+            set_retracted_window,
+            restore_normal_window,
             minimize_window,
             hide_window,
             show_window
