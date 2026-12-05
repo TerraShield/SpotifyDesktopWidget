@@ -56,6 +56,52 @@ pub fn previous(store: &CredentialStore) -> Result<(), String> {
     send_command(store, PlaybackCommand::Previous)
 }
 
+/// Starts playback of one track URI on the user's active Spotify device.
+pub fn play_track(store: &CredentialStore, track_uri: &str) -> Result<(), String> {
+    validate_track_uri(track_uri)?;
+
+    let access_token = spotify::fresh_access_token(store)?;
+    let client = Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|_| "Impossible d'initialiser la connexion à Spotify.".to_string())?;
+
+    let response = client
+        .put(format!("{PLAYER_API_BASE}/play"))
+        .bearer_auth(access_token.as_str())
+        .json(&serde_json::json!({ "uris": [track_uri] }))
+        .send()
+        .map_err(|_| "Impossible de contacter Spotify pour lancer ce morceau.".to_string())?;
+
+    if response.status().is_success() {
+        return Ok(());
+    }
+
+    let status = response.status();
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+
+    Err(command_error(status, retry_after.as_deref()))
+}
+
+fn validate_track_uri(track_uri: &str) -> Result<(), String> {
+    let Some(track_id) = track_uri.strip_prefix("spotify:track:") else {
+        return Err("URI de morceau Spotify invalide.".into());
+    };
+
+    if track_id.is_empty()
+        || track_id.len() > 64
+        || !track_id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err("URI de morceau Spotify invalide.".into());
+    }
+
+    Ok(())
+}
+
 fn send_command(store: &CredentialStore, command: PlaybackCommand) -> Result<(), String> {
     let access_token = spotify::fresh_access_token(store)?;
     let client = Client::builder()
@@ -116,8 +162,15 @@ fn command_error(status: StatusCode, retry_after: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::command_error;
+    use super::{command_error, validate_track_uri};
     use reqwest::StatusCode;
+
+    #[test]
+    fn validates_spotify_track_uris() {
+        assert!(validate_track_uri("spotify:track:4iV5W9uYEdYUVa79Axb7Rh").is_ok());
+        assert!(validate_track_uri("spotify:playlist:3cEYpjA9oz9GiPac4AsH4n").is_err());
+        assert!(validate_track_uri("spotify:track:../me/player").is_err());
+    }
 
     #[test]
     fn explains_missing_active_device() {
