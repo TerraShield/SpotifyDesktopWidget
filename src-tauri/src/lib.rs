@@ -1,5 +1,6 @@
 mod backend;
 
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
@@ -186,6 +187,17 @@ fn tray_icon() -> Image<'static> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        if let Err(error) = app.emit("window-restore-requested", ()) {
+                            eprintln!("Could not emit window restore request: {error}");
+                        }
+                    }
+                })
+                .build(),
+        )
         .manage(backend::AppState::new())
         .invoke_handler(tauri::generate_handler![
             desktop_layer_status,
@@ -210,6 +222,10 @@ pub fn run() {
         ])
         .setup(|app| {
             backend::spotify::start_refresh_worker(app.handle().clone());
+
+            if let Err(error) = app.global_shortcut().register("Ctrl+Alt+Space") {
+                eprintln!("Could not register Ctrl+Alt+Space: {error}");
+            }
 
             let show_item =
                 MenuItem::with_id(app, "show", "Afficher le widget", true, None::<&str>)?;
