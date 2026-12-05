@@ -41,6 +41,7 @@ pub struct SpotifyImage {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistOwner {
+    #[serde(rename = "displayName", alias = "display_name")]
     pub display_name: Option<String>,
     pub id: Option<String>,
 }
@@ -83,10 +84,12 @@ pub struct SpotifyTrack {
     pub id: Option<String>,
     pub uri: Option<String>,
     pub name: String,
+    #[serde(rename = "durationMs", alias = "duration_ms")]
     pub duration_ms: Option<u64>,
     #[serde(default)]
     pub artists: Vec<SpotifyArtist>,
     pub album: Option<SpotifyAlbum>,
+    #[serde(rename = "isPlayable", alias = "is_playable")]
     pub is_playable: Option<bool>,
     #[serde(rename = "type")]
     pub item_type: Option<String>,
@@ -139,12 +142,14 @@ struct ItemCount {
 struct PlaylistItemResponse {
     item: Option<SpotifyTrack>,
     track: Option<SpotifyTrack>,
+    #[serde(rename = "addedAt", alias = "added_at")]
     added_at: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct SavedTrackResponse {
     track: Option<SpotifyTrack>,
+    #[serde(rename = "addedAt", alias = "added_at")]
     added_at: Option<String>,
 }
 
