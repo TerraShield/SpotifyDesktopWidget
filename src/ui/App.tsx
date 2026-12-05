@@ -463,19 +463,22 @@ function App() {
   return (
     <main className={"window-shell glass-background window-mode-" + windowMode + (snapHint ? " is-snap-target" : "")}>
       <div className="normal-interface">
-      <header className="titlebar" data-tauri-drag-region>
-        <div className="brand" data-tauri-drag-region>
+      <header
+        className="titlebar"
+        onMouseDown={(event) => {
+          if (event.button !== 0) return;
+          const target = event.target as HTMLElement;
+          if (target.closest("button, a, input, [role='button']")) return;
+          event.preventDefault();
+          void invoke("start_custom_window_drag").catch((error) => {
+            console.error("Could not start custom window dragging:", error);
+          });
+        }}
+      >
+        <div className="brand">
           <span className="brand-mark">♫</span>
           <span className="brand-name">Spotify Desktop Widget</span>
         </div>
-        <div
-          className="titlebar-drag-area"
-          data-tauri-drag-region
-          onMouseDown={(event) => {
-            if (event.button === 0) void getCurrentWindow().startDragging();
-          }}
-          aria-hidden="true"
-        />
         <div className="header-actions">
           <div className={"connection-state " + (spotifyConnected ? "is-connected" : "")}>
             <span className="connection-dot" />
