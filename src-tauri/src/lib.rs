@@ -50,6 +50,39 @@ fn spotify_previous_track(state: State<'_, backend::AppState>) -> Result<(), Str
 }
 
 #[tauri::command]
+fn get_spotify_playlists(
+    state: State<'_, backend::AppState>,
+    offset: u32,
+) -> Result<backend::library::PlaylistPage, String> {
+    backend::library::get_playlists(&state.credential_store, offset)
+}
+
+#[tauri::command]
+fn get_spotify_playlist_items(
+    state: State<'_, backend::AppState>,
+    playlist_id: String,
+    offset: u32,
+) -> Result<backend::library::PlaylistItemsPage, String> {
+    backend::library::get_playlist_items(&state.credential_store, &playlist_id, offset)
+}
+
+#[tauri::command]
+fn get_spotify_saved_tracks(
+    state: State<'_, backend::AppState>,
+    offset: u32,
+) -> Result<backend::library::SavedTracksPage, String> {
+    backend::library::get_saved_tracks(&state.credential_store, offset)
+}
+
+#[tauri::command]
+fn spotify_play_track(
+    state: State<'_, backend::AppState>,
+    track_uri: String,
+) -> Result<(), String> {
+    backend::player::play_track(&state.credential_store, &track_uri)
+}
+
+#[tauri::command]
 async fn detect_windows_media_session() -> Result<Option<backend::smtc::PlaybackSnapshot>, String> {
     tauri::async_runtime::spawn_blocking(backend::smtc::read_spotify_session)
         .await
@@ -158,6 +191,10 @@ pub fn run() {
             spotify_pause_playback,
             spotify_next_track,
             spotify_previous_track,
+            get_spotify_playlists,
+            get_spotify_playlist_items,
+            get_spotify_saved_tracks,
+            spotify_play_track,
             detect_windows_media_session,
             start_smtc_monitor,
             stop_smtc_monitor,
