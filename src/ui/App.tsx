@@ -230,7 +230,7 @@ function App() {
 
     window.setTimeout(() => {
       if (windowModeRef.current !== "retracting") return;
-      void invoke("set_retracted_window", { height: 64 }).then(() => {
+      void invoke("set_retracted_window", { height: 5 }).then(() => {
         updateWindowMode("compact");
       }).catch((error) => console.error("Could not compact the retracted window:", error));
     }, 230);
@@ -248,7 +248,7 @@ function App() {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = window.setTimeout(() => {
       if (windowModeRef.current !== "expanded") return;
-      void invoke("set_retracted_window", { height: 64 }).then(() => {
+      void invoke("set_retracted_window", { height: 5 }).then(() => {
         updateWindowMode("compact");
       }).catch((error) => console.error("Could not compact the retracted window:", error));
     }, 1200);
