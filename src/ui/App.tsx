@@ -3,7 +3,11 @@ import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  currentMonitor,
+  getCurrentWindow,
+  primaryMonitor,
+} from "@tauri-apps/api/window";
 import { LibraryPanel } from "./LibraryPanel";
 
 type IntegrationStatus = "not_implemented" | "not_configured" | "ready" | "unavailable";
@@ -207,12 +211,12 @@ function App() {
   async function enterRetractedMode() {
     if (windowModeRef.current !== "normal") return;
 
-    const [position, size, currentMonitor] = await Promise.all([
+    const [position, size, monitorOnWindow] = await Promise.all([
       currentWindow.outerPosition(),
       currentWindow.outerSize(),
-      currentWindow.currentMonitor()
+      currentMonitor()
     ]);
-    const monitor = currentMonitor ?? await currentWindow.primaryMonitor();
+    const monitor = monitorOnWindow ?? await primaryMonitor();
     if (!monitor) return;
 
     savedGeometryRef.current = {
@@ -345,7 +349,7 @@ function App() {
 
     void currentWindow.onMoved(({ payload: position }) => {
       if (windowModeRef.current !== "normal") return;
-      void currentWindow.currentMonitor().then((monitor) => {
+      void currentMonitor().then((monitor) => {
         if (monitor && windowModeRef.current === "normal") {
           setSnapHint(position.y <= monitor.position.y + 25);
         }
@@ -369,7 +373,7 @@ function App() {
       if (windowModeRef.current !== "normal") return;
       const [position, monitor] = await Promise.all([
         currentWindow.outerPosition(),
-        currentWindow.currentMonitor()
+        currentMonitor()
       ]);
       if (monitor && position.y <= monitor.position.y + 25) {
         await enterRetractedRef.current();
