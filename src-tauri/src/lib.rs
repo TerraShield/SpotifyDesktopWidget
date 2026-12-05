@@ -172,7 +172,7 @@ fn set_retracted_window(
     let monitor_size = monitor.size();
 
     window
-        .set_min_size(None)
+        .set_min_size::<tauri::Size>(None)
         .map_err(|error| error.to_string())?;
     window
         .set_always_on_top(true)
