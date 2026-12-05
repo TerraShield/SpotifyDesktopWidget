@@ -185,6 +185,72 @@ fn tray_icon() -> Image<'static> {
     Image::new_owned(rgba, 16, 16)
 }
 
+
+#[cfg(windows)]
+mod native_window_events {
+    use std::sync::OnceLock;
+    use tauri::{AppHandle, Emitter, Manager};
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::Accessibility::{
+            SetWinEventHook, HWINEVENTHOOK, EVENT_SYSTEM_MOVESIZEEND, WINEVENT_OUTOFCONTEXT,
+        },
+    };
+
+    static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+    static MAIN_WINDOW_HANDLE: OnceLock<isize> = OnceLock::new();
+
+    pub fn install(app: &AppHandle) -> Result<(), String> {
+        let window = app.get_webview_window("main")
+            .ok_or_else(|| "Main window not found while installing move-end hook.".to_string())?;
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+
+        APP_HANDLE.set(app.clone())
+            .map_err(|_| "Native window event hook was already initialized.".to_string())?;
+        MAIN_WINDOW_HANDLE.set(hwnd.0 as isize)
+            .map_err(|_| "Main window handle was already initialized.".to_string())?;
+
+        let hook: HWINEVENTHOOK = unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_MOVESIZEEND,
+                EVENT_SYSTEM_MOVESIZEEND,
+                None,
+                Some(on_window_move_end),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+
+        if hook.is_invalid() {
+            return Err("Windows could not register the move-end event hook.".to_string());
+        }
+        Ok(())
+    }
+
+    unsafe extern "system" fn on_window_move_end(
+        _hook: HWINEVENTHOOK,
+        event: u32,
+        hwnd: HWND,
+        _object_id: i32,
+        _child_id: i32,
+        _event_thread_id: u32,
+        _event_time: u32,
+    ) {
+        if event != EVENT_SYSTEM_MOVESIZEEND
+            || MAIN_WINDOW_HANDLE.get().copied() != Some(hwnd.0 as isize)
+        {
+            return;
+        }
+
+        if let Some(app) = APP_HANDLE.get() {
+            if let Err(error) = app.emit("window-move-ended", ()) {
+                eprintln!("Could not emit native window move-end event: {error}");
+            }
+        }
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(
@@ -222,6 +288,11 @@ pub fn run() {
         ])
         .setup(|app| {
             backend::spotify::start_refresh_worker(app.handle().clone());
+
+            #[cfg(windows)]
+            if let Err(error) = native_window_events::install(app.handle()) {
+                eprintln!("Could not install native window move-end hook: {error}");
+            }
 
             if let Err(error) = app.global_shortcut().register("Ctrl+Alt+Space") {
                 eprintln!("Could not register Ctrl+Alt+Space: {error}");
