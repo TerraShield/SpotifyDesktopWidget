@@ -6,7 +6,6 @@ import { listen } from "@tauri-apps/api/event";
 import {
   currentMonitor,
   getCurrentWindow,
-  primaryMonitor,
 } from "@tauri-apps/api/window";
 import { LibraryPanel } from "./LibraryPanel";
 
@@ -211,13 +210,10 @@ function App() {
   async function enterRetractedMode() {
     if (windowModeRef.current !== "normal") return;
 
-    const [position, size, monitorOnWindow] = await Promise.all([
+    const [position, size] = await Promise.all([
       currentWindow.outerPosition(),
-      currentWindow.outerSize(),
-      currentMonitor()
+      currentWindow.outerSize()
     ]);
-    const monitor = monitorOnWindow ?? await primaryMonitor();
-    if (!monitor) return;
 
     savedGeometryRef.current = {
       x: position.x,
@@ -226,28 +222,17 @@ function App() {
       height: size.height
     };
 
-    const bandWidth = 440;
-    const bandX = Math.max(
-      monitor.position.x,
-      Math.min(
-        Math.round(position.x + size.width / 2 - bandWidth / 2),
-        monitor.position.x + monitor.size.width - bandWidth
-      )
-    );
-
     updateWindowMode("retracting");
     setLibraryOpen(false);
     setSnapHint(false);
 
-    await currentWindow.setMinSize(new PhysicalSize(400, 64));
-    await currentWindow.setSize(new PhysicalSize(bandWidth, 145));
-    await currentWindow.setPosition(new PhysicalPosition(bandX, monitor.position.y));
+    await invoke("set_retracted_window", { height: 145 });
 
     window.setTimeout(() => {
       if (windowModeRef.current !== "retracting") return;
-      void currentWindow.setSize(new PhysicalSize(bandWidth, 64)).then(() => {
+      void invoke("set_retracted_window", { height: 64 }).then(() => {
         updateWindowMode("compact");
-      });
+      }).catch((error) => console.error("Could not compact the retracted window:", error));
     }, 230);
   }
 
@@ -256,16 +241,16 @@ function App() {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = null;
     updateWindowMode("expanded");
-    await currentWindow.setSize(new PhysicalSize(440, 145));
+    await invoke("set_retracted_window", { height: 145 });
   }
 
   function scheduleMiniPlayerCollapse() {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = window.setTimeout(() => {
       if (windowModeRef.current !== "expanded") return;
-      void currentWindow.setSize(new PhysicalSize(440, 64)).then(() => {
+      void invoke("set_retracted_window", { height: 64 }).then(() => {
         updateWindowMode("compact");
-      });
+      }).catch((error) => console.error("Could not compact the retracted window:", error));
     }, 1200);
   }
 
@@ -277,6 +262,7 @@ function App() {
     hoverTimerRef.current = null;
     updateWindowMode("restoring");
 
+    await invoke("restore_normal_window");
     await currentWindow.setMinSize(new PhysicalSize(780, 520));
     await currentWindow.setSize(new PhysicalSize(saved.width, saved.height));
     await currentWindow.setPosition(new PhysicalPosition(saved.x, saved.y));
