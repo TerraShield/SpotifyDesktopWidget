@@ -303,7 +303,7 @@ fn api_error(status: StatusCode, retry_after: Option<&str>) -> String {
             "La session Spotify n'est plus autorisée. Reconnecte ton compte.".into()
         }
         StatusCode::FORBIDDEN => {
-            "Spotify refuse l'accès à ces données. Vérifie les autorisations accordées lors de la connexion.".into()
+            "Spotify refuse l'accès à ces données. Vérifie les autorisations OAuth et, pour le contenu d'une playlist, que tu en es propriétaire ou collaborateur.".into()
         }
         StatusCode::NOT_FOUND => "Cette playlist Spotify est introuvable ou inaccessible.".into(),
         StatusCode::TOO_MANY_REQUESTS => match retry_after {
