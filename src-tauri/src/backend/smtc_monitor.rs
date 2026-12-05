@@ -5,43 +5,67 @@
 
 use crate::backend::smtc::{read_spotify_session, PlaybackSnapshot};
 use std::{
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     thread::{self, JoinHandle},
     time::Duration,
 };
 
 const RECONCILIATION_INTERVAL: Duration = Duration::from_secs(5);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MonitorSignal {
+    Refresh,
+    Stop,
+}
+
 pub struct SmtcMonitor {
-    stop_sender: Sender<()>,
+    signal_sender: SyncSender<MonitorSignal>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl SmtcMonitor {
-    /// Starts the monitor. The callback is invoked on the monitor worker thread.
+    /// Starts the monitor and waits for successful Windows initialization.
+    /// The callback is invoked on the monitor worker thread.
     pub fn start<F>(on_update: F) -> Result<Self, String>
     where
         F: Fn(Option<PlaybackSnapshot>) + Send + Sync + 'static,
     {
-        let (stop_sender, stop_receiver) = mpsc::channel();
+        let (signal_sender, signal_receiver) = mpsc::sync_channel(1);
+        let (startup_sender, startup_receiver) = mpsc::sync_channel(1);
+
         let worker = thread::Builder::new()
             .name("spotify-smtc-monitor".into())
             .spawn(move || {
-                if let Err(error) = run_monitor(stop_receiver, on_update) {
+                if let Err(error) =
+                    run_monitor(signal_receiver, on_update, startup_sender)
+                {
                     eprintln!("SMTC monitor stopped: {error}");
                 }
             })
             .map_err(|error| format!("Could not start SMTC monitor thread: {error}"))?;
 
-        Ok(Self {
-            stop_sender,
-            worker: Some(worker),
-        })
+        match startup_receiver.recv() {
+            Ok(Ok(())) => Ok(Self {
+                signal_sender,
+                worker: Some(worker),
+            }),
+            Ok(Err(error)) => {
+                let _ = worker.join();
+                Err(error)
+            }
+            Err(_) => {
+                let _ = worker.join();
+                Err("SMTC monitor exited before completing startup.".into())
+            }
+        }
     }
 
-    /// Requests a graceful stop and waits for the worker to release WinRT events.
+    /// Requests an immediate graceful stop and waits for event cleanup.
     pub fn stop(&mut self) {
-        let _ = self.stop_sender.send(());
+        // The channel is bounded and may contain a coalesced Refresh signal.
+        // send() waits for the worker to consume it, then queues Stop.
+        let _ = self.signal_sender.send(MonitorSignal::Stop);
+
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -55,16 +79,40 @@ impl Drop for SmtcMonitor {
 }
 
 #[cfg(windows)]
-fn run_monitor<F>(stop: Receiver<()>, on_update: F) -> Result<(), String>
+fn run_monitor<F>(
+    signals: Receiver<MonitorSignal>,
+    on_update: F,
+    startup: SyncSender<Result<(), String>>,
+) -> Result<(), String>
+where
+    F: Fn(Option<PlaybackSnapshot>) + Send + Sync + 'static,
+{
+    let mut startup = Some(startup);
+    let result = run_monitor_inner(signals, on_update, &mut startup);
+
+    // If initialization failed before the startup acknowledgement,
+    // propagate the original error to SmtcMonitor::start().
+    if let Err(error) = &result {
+        if let Some(sender) = startup.take() {
+            let _ = sender.send(Err(error.clone()));
+        }
+    }
+
+    result
+}
+
+#[cfg(windows)]
+fn run_monitor_inner<F>(
+    signals: Receiver<MonitorSignal>,
+    on_update: F,
+    startup: &mut Option<SyncSender<Result<(), String>>>,
+) -> Result<(), String>
 where
     F: Fn(Option<PlaybackSnapshot>) + Send + Sync + 'static,
 {
     use windows::{
         Foundation::TypedEventHandler,
-        Media::Control::{
-            GlobalSystemMediaTransportControlsSession,
-            GlobalSystemMediaTransportControlsSessionManager,
-        },
+        Media::Control::GlobalSystemMediaTransportControlsSessionManager,
         Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED},
     };
 
@@ -81,61 +129,83 @@ where
         .map_err(|error| format!("Windows media session request failed: {error}"))?;
 
     let (signal_sender, signal_receiver) = mpsc::sync_channel(1);
+
     let sessions_sender = signal_sender.clone();
+    let sessions_handler = TypedEventHandler::new(move |_, _| {
+        signal_refresh(&sessions_sender);
+        Ok(())
+    });
     let sessions_token = manager
-        .SessionsChanged(TypedEventHandler::new(move |_, _| {
-            let _ = sessions_sender.try_send(());
-            Ok(())
-        }))
-        .map_err(|error| format!("Could not subscribe to Windows session changes: {error}"))?;
+        .SessionsChanged(&sessions_handler)
+        .map_err(|error| {
+            format!("Could not subscribe to Windows session changes: {error}")
+        })?;
 
     let current_sender = signal_sender.clone();
-    let current_token = match manager.CurrentSessionChanged(TypedEventHandler::new(move |_, _| {
-        let _ = current_sender.try_send(());
+    let current_handler = TypedEventHandler::new(move |_, _| {
+        signal_refresh(&current_sender);
         Ok(())
-    })) {
+    });
+    let current_token = match manager.CurrentSessionChanged(&current_handler) {
         Ok(token) => token,
         Err(error) => {
             let _ = manager.RemoveSessionsChanged(sessions_token);
-            return Err(format!("Could not subscribe to current-session changes: {error}"));
+            return Err(format!(
+                "Could not subscribe to current-session changes: {error}"
+            ));
         }
     };
 
     let mut subscribed_session: Option<SessionSubscription> = None;
-    // Initial read, then event-driven refreshes with a five-second safety net.
-    let mut should_refresh = true;
+
+    // Establish the initial Spotify session subscription before reporting
+    // successful startup to the caller.
+    if let Err(error) =
+        refresh_session_subscription(&manager, &signal_sender, &mut subscribed_session)
+    {
+        if let Some(subscription) = subscribed_session.take() {
+            subscription.unsubscribe();
+        }
+        let _ = manager.RemoveCurrentSessionChanged(current_token);
+        let _ = manager.RemoveSessionsChanged(sessions_token);
+        return Err(format!(
+            "Could not initialize Spotify session monitoring: {error}"
+        ));
+    }
+
+    // start() can now safely return Ok.
+    if let Some(sender) = startup.take() {
+        sender
+            .send(Ok(()))
+            .map_err(|_| "SMTC monitor startup receiver was dropped.".to_string())?;
+    }
+
+    // Publish the initial snapshot.
+    match read_spotify_session() {
+        Ok(snapshot) => on_update(snapshot),
+        Err(error) => eprintln!("Initial SMTC snapshot failed: {error}"),
+    }
+
     loop {
-        if !should_refresh {
-            match signal_receiver.recv_timeout(RECONCILIATION_INTERVAL) {
-                Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
+        match signal_receiver.recv_timeout(RECONCILIATION_INTERVAL) {
+            Ok(MonitorSignal::Stop) => break,
+            Ok(MonitorSignal::Refresh) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
         }
 
-        match stop.try_recv() {
-            Ok(()) | Err(TryRecvError::Disconnected) => break,
-            Err(TryRecvError::Empty) => {}
-        }
-
-        if let Err(error) = refresh_session_subscription(
-            &manager,
-            &signal_sender,
-            &mut subscribed_session,
-        ) {
+        if let Err(error) =
+            refresh_session_subscription(&manager, &signal_sender, &mut subscribed_session)
+        {
             eprintln!("SMTC event subscription refresh failed: {error}");
         }
 
         match read_spotify_session() {
-            Ok(snapshot) => {
-                // Emit on every event or reconciliation tick so the UI's progress stays fresh.
-                on_update(snapshot);
-            }
+            Ok(snapshot) => on_update(snapshot),
             Err(error) => eprintln!("SMTC snapshot refresh failed: {error}"),
         }
-
-        should_refresh = false;
     }
 
+    // Always release session and manager event registrations.
     if let Some(subscription) = subscribed_session.take() {
         subscription.unsubscribe();
     }
@@ -146,20 +216,32 @@ where
 }
 
 #[cfg(windows)]
+fn signal_refresh(sender: &SyncSender<MonitorSignal>) {
+    match sender.try_send(MonitorSignal::Refresh) {
+        Ok(()) | Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {}
+    }
+}
+
+#[cfg(windows)]
 fn refresh_session_subscription(
     manager: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager,
-    sender: &SyncSender<()>,
+    sender: &SyncSender<MonitorSignal>,
     current: &mut Option<SessionSubscription>,
 ) -> Result<(), String> {
     use windows::{
         Foundation::TypedEventHandler,
-        Media::Control::GlobalSystemMediaTransportControlsSession,
+        Media::Control::{
+            GlobalSystemMediaTransportControlsSession,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+        },
     };
 
     let sessions = manager
         .GetSessions()
         .map_err(|error| format!("Could not enumerate Windows media sessions: {error}"))?;
-    let mut spotify_session: Option<GlobalSystemMediaTransportControlsSession> = None;
+
+    let mut selected_session: Option<GlobalSystemMediaTransportControlsSession> = None;
+    let mut playing_session: Option<GlobalSystemMediaTransportControlsSession> = None;
 
     for index in 0..sessions
         .Size()
@@ -168,19 +250,40 @@ fn refresh_session_subscription(
         let session = sessions
             .GetAt(index)
             .map_err(|error| format!("Could not read Windows media session: {error}"))?;
+
         let app_id = session
             .SourceAppUserModelId()
             .map_err(|error| format!("Could not read media session application ID: {error}"))?
             .to_string();
 
-        if app_id.to_ascii_lowercase().contains("spotify") {
-            spotify_session = Some(session);
+        if !app_id.to_ascii_lowercase().contains("spotify") {
+            continue;
+        }
+
+        let playback_status = session
+            .GetPlaybackInfo()
+            .and_then(|info| info.PlaybackStatus())
+            .map_err(|error| format!("Could not read Spotify playback status: {error}"))?;
+
+        if playback_status
+            == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+        {
+            playing_session = Some(session);
             break;
+        }
+
+        if selected_session.is_none() {
+            selected_session = Some(session);
         }
     }
 
+    let spotify_session = playing_session.or(selected_session);
+
     if let Some(existing) = current.as_ref() {
-        if spotify_session.as_ref().is_some_and(|session| session == &existing.session) {
+        if spotify_session
+            .as_ref()
+            .is_some_and(|session| session == &existing.session)
+        {
             return Ok(());
         }
     }
@@ -194,16 +297,19 @@ fn refresh_session_subscription(
     };
 
     let media_sender = sender.clone();
+    let media_handler = TypedEventHandler::new(move |_, _| {
+        signal_refresh(&media_sender);
+        Ok(())
+    });
     let media_token = session
-        .MediaPropertiesChanged(TypedEventHandler::new(move |_, _| {
-            let _ = media_sender.try_send(());
-            Ok(())
-        }))
-        .map_err(|error| format!("Could not subscribe to media-property changes: {error}"))?;
+        .MediaPropertiesChanged(&media_handler)
+        .map_err(|error| {
+            format!("Could not subscribe to media-property changes: {error}")
+        })?;
 
     let playback_sender = sender.clone();
     let playback_handler = TypedEventHandler::new(move |_, _| {
-        let _ = playback_sender.try_send(());
+        signal_refresh(&playback_sender);
         Ok(())
     });
     let playback_token = match session.PlaybackInfoChanged(&playback_handler) {
@@ -216,7 +322,7 @@ fn refresh_session_subscription(
 
     let timeline_sender = sender.clone();
     let timeline_handler = TypedEventHandler::new(move |_, _| {
-        let _ = timeline_sender.try_send(());
+        signal_refresh(&timeline_sender);
         Ok(())
     });
     let timeline_token = match session.TimelinePropertiesChanged(&timeline_handler) {
@@ -234,6 +340,7 @@ fn refresh_session_subscription(
         playback_token,
         timeline_token,
     });
+
     Ok(())
 }
 
@@ -261,6 +368,7 @@ struct ComApartment;
 impl Drop for ComApartment {
     fn drop(&mut self) {
         use windows::Win32::System::Com::CoUninitialize;
+
         unsafe {
             CoUninitialize();
         }
@@ -268,10 +376,15 @@ impl Drop for ComApartment {
 }
 
 #[cfg(not(windows))]
-fn run_monitor<F>(_stop: Receiver<()>, _on_update: F) -> Result<(), String>
+fn run_monitor<F>(
+    _signals: Receiver<MonitorSignal>,
+    _on_update: F,
+    startup: SyncSender<Result<(), String>>,
+) -> Result<(), String>
 where
     F: Fn(Option<PlaybackSnapshot>) + Send + Sync + 'static,
 {
-    Err("Windows media session monitoring is only available on Windows.".into())
+    let error = "Windows media session monitoring is only available on Windows.".to_string();
+    let _ = startup.send(Err(error.clone()));
+    Err(error)
 }
-
