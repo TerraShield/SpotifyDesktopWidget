@@ -1,0 +1,327 @@
+use super::{spotify, storage::CredentialStore};
+use reqwest::{blocking::Client, StatusCode};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+const API_BASE: &str = "https://api.spotify.com/v1";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const PAGE_SIZE: u32 = 50;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistPage {
+    pub items: Vec<Playlist>,
+    pub total: u32,
+    pub offset: u32,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    pub uri: String,
+    pub description: Option<String>,
+    pub images: Vec<SpotifyImage>,
+    pub owner: Option<PlaylistOwner>,
+    pub public: Option<bool>,
+    pub collaborative: bool,
+    pub item_count: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyImage {
+    pub url: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOwner {
+    pub display_name: Option<String>,
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistItemsPage {
+    pub items: Vec<PlaylistItem>,
+    pub total: u32,
+    pub offset: u32,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistItem {
+    pub track: Option<SpotifyTrack>,
+    pub added_at: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTracksPage {
+    pub items: Vec<SavedTrack>,
+    pub total: u32,
+    pub offset: u32,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTrack {
+    pub track: Option<SpotifyTrack>,
+    pub added_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyTrack {
+    pub id: Option<String>,
+    pub uri: Option<String>,
+    pub name: String,
+    pub duration_ms: Option<u64>,
+    pub artists: Vec<SpotifyArtist>,
+    pub album: Option<SpotifyAlbum>,
+    pub is_playable: Option<bool>,
+    #[serde(rename = "type")]
+    pub item_type: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyArtist {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyAlbum {
+    pub name: String,
+    pub images: Vec<SpotifyImage>,
+}
+
+#[derive(Deserialize)]
+struct Paging<T> {
+    items: Vec<T>,
+    total: u32,
+    offset: u32,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlaylistResponse {
+    id: String,
+    name: String,
+    uri: String,
+    description: Option<String>,
+    #[serde(default)]
+    images: Vec<SpotifyImage>,
+    owner: Option<PlaylistOwner>,
+    public: Option<bool>,
+    #[serde(default)]
+    collaborative: bool,
+    items: Option<ItemCount>,
+    tracks: Option<ItemCount>,
+}
+
+#[derive(Deserialize)]
+struct ItemCount {
+    total: u32,
+}
+
+#[derive(Deserialize)]
+struct PlaylistItemResponse {
+    item: Option<SpotifyTrack>,
+    track: Option<SpotifyTrack>,
+    added_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SavedTrackResponse {
+    track: Option<SpotifyTrack>,
+    added_at: Option<String>,
+}
+
+/// Retrieves playlists owned or followed by the authenticated Spotify user.
+pub fn get_playlists(store: &CredentialStore, offset: u32) -> Result<PlaylistPage, String> {
+    let page: Paging<PlaylistResponse> = get_page(
+        store,
+        &format!("{API_BASE}/me/playlists"),
+        offset,
+    )?;
+
+    let items = page
+        .items
+        .into_iter()
+        .map(|playlist| Playlist {
+            id: playlist.id,
+            name: playlist.name,
+            uri: playlist.uri,
+            description: playlist.description,
+            images: playlist.images,
+            owner: playlist.owner,
+            public: playlist.public,
+            collaborative: playlist.collaborative,
+            item_count: playlist
+                .items
+                .or(playlist.tracks)
+                .map(|summary| summary.total)
+                .unwrap_or(0),
+        })
+        .collect();
+
+    Ok(PlaylistPage {
+        items,
+        total: page.total,
+        offset: page.offset,
+        has_more: page.next.is_some(),
+    })
+}
+
+/// Retrieves one page of items from a playlist.
+pub fn get_playlist_items(
+    store: &CredentialStore,
+    playlist_id: &str,
+    offset: u32,
+) -> Result<PlaylistItemsPage, String> {
+    validate_playlist_id(playlist_id)?;
+    let page: Paging<PlaylistItemResponse> = get_page(
+        store,
+        &format!("{API_BASE}/playlists/{playlist_id}/items"),
+        offset,
+    )?;
+
+    Ok(PlaylistItemsPage {
+        items: page
+            .items
+            .into_iter()
+            .map(|entry| PlaylistItem {
+                track: entry.item.or(entry.track),
+                added_at: entry.added_at,
+            })
+            .collect(),
+        total: page.total,
+        offset: page.offset,
+        has_more: page.next.is_some(),
+    })
+}
+
+/// Retrieves one page of tracks saved in the authenticated user's library.
+pub fn get_saved_tracks(
+    store: &CredentialStore,
+    offset: u32,
+) -> Result<SavedTracksPage, String> {
+    let page: Paging<SavedTrackResponse> =
+        get_page(store, &format!("{API_BASE}/me/tracks"), offset)?;
+
+    Ok(SavedTracksPage {
+        items: page
+            .items
+            .into_iter()
+            .map(|entry| SavedTrack {
+                track: entry.track,
+                added_at: entry.added_at,
+            })
+            .collect(),
+        total: page.total,
+        offset: page.offset,
+        has_more: page.next.is_some(),
+    })
+}
+
+fn get_page<T: for<'de> Deserialize<'de>>(
+    store: &CredentialStore,
+    endpoint: &str,
+    offset: u32,
+) -> Result<Paging<T>, String> {
+    let access_token = spotify::fresh_access_token(store)?;
+    let client = Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|_| "Impossible d'initialiser la connexion à Spotify.".to_string())?;
+
+    let response = client
+        .get(endpoint)
+        .bearer_auth(access_token.as_str())
+        .query(&[("limit", PAGE_SIZE.to_string()), ("offset", offset.to_string())])
+        .send()
+        .map_err(|_| "Impossible de contacter Spotify pour charger la bibliothèque.".to_string())?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        return Err(api_error(status, retry_after.as_deref()));
+    }
+
+    response
+        .json()
+        .map_err(|_| "Spotify a renvoyé une réponse de bibliothèque illisible.".to_string())
+}
+
+fn validate_playlist_id(playlist_id: &str) -> Result<(), String> {
+    if playlist_id.is_empty()
+        || playlist_id.len() > 64
+        || !playlist_id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err("Identifiant de playlist Spotify invalide.".into());
+    }
+    Ok(())
+}
+
+fn api_error(status: StatusCode, retry_after: Option<&str>) -> String {
+    match status {
+        StatusCode::UNAUTHORIZED => {
+            "La session Spotify n'est plus autorisée. Reconnecte ton compte.".into()
+        }
+        StatusCode::FORBIDDEN => {
+            "Spotify refuse l'accès à ces données. Vérifie les autorisations accordées lors de la connexion.".into()
+        }
+        StatusCode::NOT_FOUND => "Cette playlist Spotify est introuvable ou inaccessible.".into(),
+        StatusCode::TOO_MANY_REQUESTS => match retry_after {
+            Some(seconds) => format!(
+                "Spotify limite temporairement les requêtes. Réessaie dans {seconds} secondes."
+            ),
+            None => "Spotify limite temporairement les requêtes. Réessaie dans quelques instants.".into(),
+        },
+        status if status.is_server_error() => {
+            "Le service Spotify rencontre un problème temporaire. Réessaie plus tard.".into()
+        }
+        _ => format!("Spotify a refusé la requête (HTTP {}).", status.as_u16()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{api_error, validate_playlist_id};
+    use reqwest::StatusCode;
+
+    #[test]
+    fn rejects_empty_or_malformed_playlist_ids() {
+        assert!(validate_playlist_id("").is_err());
+        assert!(validate_playlist_id("../me/tracks").is_err());
+        assert!(validate_playlist_id("playlist id").is_err());
+    }
+
+    #[test]
+    fn accepts_spotify_base62_playlist_ids() {
+        assert!(validate_playlist_id("3cEYpjA9oz9GiPac4AsH4n").is_ok());
+    }
+
+    #[test]
+    fn explains_missing_library_permissions() {
+        assert!(api_error(StatusCode::FORBIDDEN, None).contains("autorisations"));
+    }
+
+    #[test]
+    fn preserves_retry_after_for_rate_limits() {
+        assert!(api_error(StatusCode::TOO_MANY_REQUESTS, Some("8")).contains("8 secondes"));
+    }
+}
