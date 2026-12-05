@@ -75,6 +75,11 @@ fn get_spotify_saved_tracks(
 }
 
 #[tauri::command]
+fn spotify_open_content(uri: String) -> Result<(), String> {
+    backend::library::open_in_spotify(&uri)
+}
+
+#[tauri::command]
 fn spotify_play_track(
     state: State<'_, backend::AppState>,
     track_uri: String,
@@ -194,6 +199,7 @@ pub fn run() {
             get_spotify_playlists,
             get_spotify_playlist_items,
             get_spotify_saved_tracks,
+            spotify_open_content,
             spotify_play_track,
             detect_windows_media_session,
             start_smtc_monitor,
