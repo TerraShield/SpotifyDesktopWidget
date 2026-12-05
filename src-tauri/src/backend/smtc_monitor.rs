@@ -202,10 +202,11 @@ fn refresh_session_subscription(
         .map_err(|error| format!("Could not subscribe to media-property changes: {error}"))?;
 
     let playback_sender = sender.clone();
-    let playback_token = match session.PlaybackInfoChanged(TypedEventHandler::new(move |_, _| {
+    let playback_handler = TypedEventHandler::new(move |_, _| {
         let _ = playback_sender.try_send(());
         Ok(())
-    })) {
+    });
+    let playback_token = match session.PlaybackInfoChanged(&playback_handler) {
         Ok(token) => token,
         Err(error) => {
             let _ = session.RemoveMediaPropertiesChanged(media_token);
@@ -214,12 +215,11 @@ fn refresh_session_subscription(
     };
 
     let timeline_sender = sender.clone();
-    let timeline_token = match session.TimelinePropertiesChanged(TypedEventHandler::new(
-        move |_, _| {
-            let _ = timeline_sender.try_send(());
-            Ok(())
-        },
-    )) {
+    let timeline_handler = TypedEventHandler::new(move |_, _| {
+        let _ = timeline_sender.try_send(());
+        Ok(())
+    });
+    let timeline_token = match session.TimelinePropertiesChanged(&timeline_handler) {
         Ok(token) => token,
         Err(error) => {
             let _ = session.RemovePlaybackInfoChanged(playback_token);
