@@ -4,7 +4,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    Manager, State, WindowEvent,
+    Emitter, Manager, State, WindowEvent,
 };
 
 #[tauri::command]
@@ -34,6 +34,47 @@ async fn detect_windows_media_session() -> Result<Option<backend::smtc::Playback
     tauri::async_runtime::spawn_blocking(backend::smtc::read_spotify_session)
         .await
         .map_err(|error| format!("Windows media detection task failed: {error}"))?
+}
+
+#[tauri::command]
+fn start_smtc_monitor(
+    app: tauri::AppHandle,
+    state: State<'_, backend::AppState>,
+) -> Result<(), String> {
+    let mut monitor = state
+        .smtc_monitor
+        .lock()
+        .map_err(|_| "SMTC monitor state lock is poisoned.".to_string())?;
+
+    if monitor.is_some() {
+        return Ok(());
+    }
+
+    let event_app = app.clone();
+    let started = backend::smtc_monitor::SmtcMonitor::start(move |snapshot| {
+        if let Err(error) = event_app.emit("smtc-playback", snapshot) {
+            eprintln!("Could not emit SMTC playback update: {error}");
+        }
+    })?;
+
+    *monitor = Some(started);
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_smtc_monitor(state: State<'_, backend::AppState>) -> Result<(), String> {
+    let mut monitor = state
+        .smtc_monitor
+        .lock()
+        .map_err(|_| "SMTC monitor state lock is poisoned.".to_string())?;
+    let mut running_monitor = monitor.take();
+    drop(monitor);
+
+    if let Some(ref mut running_monitor) = running_monitor {
+        running_monitor.stop();
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -94,6 +135,8 @@ pub fn run() {
             start_spotify_auth,
             disconnect_spotify,
             detect_windows_media_session,
+            start_smtc_monitor,
+            stop_smtc_monitor,
             minimize_window,
             hide_window,
             show_window
