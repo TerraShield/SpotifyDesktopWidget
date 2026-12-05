@@ -84,6 +84,7 @@ pub struct SpotifyTrack {
     pub uri: Option<String>,
     pub name: String,
     pub duration_ms: Option<u64>,
+    #[serde(default)]
     pub artists: Vec<SpotifyArtist>,
     pub album: Option<SpotifyAlbum>,
     pub is_playable: Option<bool>,
@@ -101,6 +102,7 @@ pub struct SpotifyArtist {
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyAlbum {
     pub name: String,
+    #[serde(default)]
     pub images: Vec<SpotifyImage>,
 }
 
