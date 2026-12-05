@@ -449,7 +449,8 @@ function App() {
   const spotifyConnected = runtimeInfo?.backend.spotifyAuth === "ready";
 
   return (
-    <main className="window-shell glass-background">
+    <main className={"window-shell glass-background window-mode-" + windowMode + (snapHint ? " is-snap-target" : "")}>
+      <div className="normal-interface">
       <header className="titlebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
           <span className="brand-mark">♫</span>
@@ -517,6 +518,20 @@ function App() {
         <span>{smtcSnapshot ? "SESSION WINDOWS ACTIVE" : "EN ATTENTE D’UNE SESSION"}</span>
         <span>SPOTIFY DESKTOP WIDGET</span>
       </footer>
+      </div>
+      {windowMode !== "normal" && windowMode !== "restoring" ? (
+        <MiniPlayer
+          mode={windowMode}
+          snapshot={smtcSnapshot}
+          currentPositionMs={currentPositionMs}
+          progressPercent={progressPercent}
+          connected={spotifyConnected}
+          busy={playerBusy}
+          onCommand={(command) => void sendPlaybackCommand(command)}
+          onMouseEnter={() => { if (windowModeRef.current === "compact") void expandMiniPlayer(); }}
+          onMouseLeave={scheduleMiniPlayerCollapse}
+        />
+      ) : null}
     </main>
   );
 }
