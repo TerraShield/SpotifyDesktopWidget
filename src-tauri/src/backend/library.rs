@@ -324,6 +324,66 @@ mod tests {
     use super::{api_error, validate_playlist_id};
     use reqwest::StatusCode;
 
+
+    #[test]
+    fn deserializes_current_playlist_items_shape() {
+        let json = r#"{
+            "items": [{
+                "item": {
+                    "id": "4iV5W9uYEdYUVa79Axb7Rh",
+                    "uri": "spotify:track:4iV5W9uYEdYUVa79Axb7Rh",
+                    "name": "Example track",
+                    "duration_ms": 192000,
+                    "artists": [{ "name": "Example artist" }],
+                    "album": { "name": "Example album", "images": [] },
+                    "type": "track"
+                },
+                "added_at": "2026-01-01T00:00:00Z"
+            }],
+            "total": 1,
+            "offset": 0,
+            "next": null
+        }"#;
+
+        let page: super::Paging<super::PlaylistItemResponse> =
+            serde_json::from_str(json).unwrap();
+        let track = page.items[0].item.as_ref().unwrap();
+        assert_eq!(track.name, "Example track");
+        assert_eq!(track.artists[0].name, "Example artist");
+        assert_eq!(track.item_type.as_deref(), Some("track"));
+    }
+
+    #[test]
+    fn deserializes_playlist_item_count_and_legacy_track_shape() {
+        let playlist_json = r#"{
+            "id": "3cEYpjA9oz9GiPac4AsH4n",
+            "name": "Example playlist",
+            "uri": "spotify:playlist:3cEYpjA9oz9GiPac4AsH4n",
+            "description": null,
+            "images": [],
+            "owner": { "display_name": "Listener", "id": "listener" },
+            "public": false,
+            "collaborative": false,
+            "items": { "href": "https://api.spotify.com/v1/playlists/example/items", "total": 12 }
+        }"#;
+
+        let playlist: super::PlaylistResponse = serde_json::from_str(playlist_json).unwrap();
+        assert_eq!(playlist.items.unwrap().total, 12);
+
+        let item_json = r#"{
+            "track": {
+                "id": "4iV5W9uYEdYUVa79Axb7Rh",
+                "uri": "spotify:track:4iV5W9uYEdYUVa79Axb7Rh",
+                "name": "Legacy track shape",
+                "artists": [],
+                "type": "track"
+            },
+            "added_at": null
+        }"#;
+        let item: super::PlaylistItemResponse = serde_json::from_str(item_json).unwrap();
+        assert_eq!(item.track.unwrap().name, "Legacy track shape");
+    }
+
     #[test]
     fn rejects_empty_or_malformed_playlist_ids() {
         assert!(validate_playlist_id("").is_err());
