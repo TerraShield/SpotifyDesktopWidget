@@ -282,7 +282,7 @@ body { min-height: 0; }
   background: radial-gradient(circle at 30% 25%,rgba(193,218,241,.3),transparent 40%),linear-gradient(145deg,#34475d,#172638);
   font-size: 23px;
 }
-.mini-player-track { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
+.mini-player-track { display: flex; flex: 0 1 520px; flex-direction: column; max-width: calc(50% - 70px); min-width: 0; gap: 3px; }
 .mini-player-track strong, .mini-player-track span, .mini-player-track small {
   overflow: hidden;
   text-overflow: ellipsis;
