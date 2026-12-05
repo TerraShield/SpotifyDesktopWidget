@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { LibraryPanel } from "./LibraryPanel";
 
 type IntegrationStatus = "not_implemented" | "not_configured" | "ready" | "unavailable";
 
@@ -289,6 +290,10 @@ function App() {
             </div>
           </article>
         </div>
+
+        {spotifyConnected && (
+          <LibraryPanel onRequestAuthorization={() => void connectSpotify()} />
+        )}
 
         <div className="status-area">
           <div className="auth-actions">
