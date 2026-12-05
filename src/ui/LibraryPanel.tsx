@@ -170,12 +170,6 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
     void loadPlaylists(true);
   }, []);
 
-  useEffect(() => {
-    if (tab === "saved" && !savedLoaded && !busy) {
-      void loadSavedTracks(true);
-    }
-  }, [tab]);
-
   function renderTrack(track: SpotifyTrack | null, index: number) {
     if (!track) {
       return (
@@ -194,7 +188,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
       && track.type !== "episode";
 
     return (
-      <div className="library-track" key={track.uri || `track-${index}`}>
+      <div className="library-track" key={`${track.uri || "track"}-${index}`}>
         <button
           className="library-track-play"
           aria-label={`Lire ${track.name}`}
@@ -259,7 +253,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
               Charger plus de titres
             </button>
           )}
-          <div className="library-count">{playlistItems.length} / {playlistItems.length > 0 ? "éléments chargés" : "0 élément"}</div>
+          <div className="library-count">{playlistItems.length} éléments chargés</div>
         </>
       ) : (
         <>
@@ -267,7 +261,11 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
             <button className={tab === "playlists" ? "active" : ""} onClick={() => { setTab("playlists"); setError(null); }}>
               Playlists
             </button>
-            <button className={tab === "saved" ? "active" : ""} onClick={() => { setTab("saved"); setError(null); }}>
+            <button className={tab === "saved" ? "active" : ""} onClick={() => {
+              setTab("saved");
+              setError(null);
+              if (!savedLoaded) void loadSavedTracks(true);
+            }}>
               Titres likés
             </button>
           </div>
