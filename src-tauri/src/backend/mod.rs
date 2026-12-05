@@ -7,7 +7,7 @@ pub mod spotify;
 pub mod storage;
 
 use serde::Serialize;
-use std::time::Instant;
+use std::{sync::Mutex, time::Instant};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +33,7 @@ pub struct BackendStatus {
 pub struct AppState {
     started_at: Instant,
     pub(crate) credential_store: storage::CredentialStore,
+    pub(crate) smtc_monitor: Mutex<Option<smtc_monitor::SmtcMonitor>>,
 }
 
 impl AppState {
@@ -40,6 +41,7 @@ impl AppState {
         Self {
             started_at: Instant::now(),
             credential_store: storage::CredentialStore::new(),
+            smtc_monitor: Mutex::new(None),
         }
     }
 
