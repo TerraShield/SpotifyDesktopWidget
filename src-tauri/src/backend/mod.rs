@@ -1,6 +1,7 @@
 pub mod callback_http;
 pub mod error;
 pub mod lyrics;
+pub mod library;
 pub mod player;
 pub mod smtc;
 pub mod smtc_monitor;
