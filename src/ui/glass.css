@@ -236,6 +236,8 @@ body { min-height: 0; }
 .window-mode-compact .window-shell::before,
 .window-mode-compact .window-shell::after { opacity: 0; }
 .mini-player.is-compact {
+  height: 5px;
+  min-height: 5px;
   padding: 0;
   border: 0;
   background: transparent;
