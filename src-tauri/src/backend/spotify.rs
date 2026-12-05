@@ -24,8 +24,7 @@ const CLIENT_ID: &str = "decdc6d5198546dfa4aaab08b8d7b034";
 const REDIRECT_URI: &str = "http://127.0.0.1:8888/callback";
 const AUTHORIZATION_ENDPOINT: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_ENDPOINT: &str = "https://accounts.spotify.com/api/token";
-const SCOPES: &str =
-    "user-read-playback-state user-modify-playback-state user-read-currently-playing";
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-library-read";
 const REFRESH_MARGIN_SECONDS: u64 = 60;
 const REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
