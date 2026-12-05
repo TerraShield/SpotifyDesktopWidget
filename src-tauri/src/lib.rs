@@ -30,6 +30,26 @@ fn disconnect_spotify(state: State<'_, backend::AppState>) -> Result<(), String>
 }
 
 #[tauri::command]
+fn spotify_resume_playback(state: State<'_, backend::AppState>) -> Result<(), String> {
+    backend::player::resume(&state.credential_store)
+}
+
+#[tauri::command]
+fn spotify_pause_playback(state: State<'_, backend::AppState>) -> Result<(), String> {
+    backend::player::pause(&state.credential_store)
+}
+
+#[tauri::command]
+fn spotify_next_track(state: State<'_, backend::AppState>) -> Result<(), String> {
+    backend::player::next(&state.credential_store)
+}
+
+#[tauri::command]
+fn spotify_previous_track(state: State<'_, backend::AppState>) -> Result<(), String> {
+    backend::player::previous(&state.credential_store)
+}
+
+#[tauri::command]
 async fn detect_windows_media_session() -> Result<Option<backend::smtc::PlaybackSnapshot>, String> {
     tauri::async_runtime::spawn_blocking(backend::smtc::read_spotify_session)
         .await
@@ -134,6 +154,10 @@ pub fn run() {
             backend_status,
             start_spotify_auth,
             disconnect_spotify,
+            spotify_resume_playback,
+            spotify_pause_playback,
+            spotify_next_track,
+            spotify_previous_track,
             detect_windows_media_session,
             start_smtc_monitor,
             stop_smtc_monitor,
