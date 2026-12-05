@@ -340,28 +340,15 @@ function App() {
 
   useEffect(() => { void inspectRuntime(); }, []);
   useEffect(() => {
-    let moveTimer: number | null = null;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
 
     void currentWindow.onMoved(({ payload: position }) => {
       if (windowModeRef.current !== "normal") return;
-
       void currentWindow.currentMonitor().then((monitor) => {
-        if (!monitor || windowModeRef.current !== "normal") return;
-        setSnapHint(position.y <= monitor.position.y + 25);
-
-        if (moveTimer !== null) window.clearTimeout(moveTimer);
-        moveTimer = window.setTimeout(async () => {
-          if (windowModeRef.current !== "normal") return;
-          const finalPosition = await currentWindow.outerPosition();
-          const activeMonitor = await currentWindow.currentMonitor();
-          if (activeMonitor && finalPosition.y <= activeMonitor.position.y + 25) {
-            await enterRetractedRef.current();
-          } else {
-            setSnapHint(false);
-          }
-        }, 220);
+        if (monitor && windowModeRef.current === "normal") {
+          setSnapHint(position.y <= monitor.position.y + 25);
+        }
       });
     }).then((stop) => {
       if (cancelled) stop();
@@ -370,7 +357,32 @@ function App() {
 
     return () => {
       cancelled = true;
-      if (moveTimer !== null) window.clearTimeout(moveTimer);
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+
+    void listen("window-move-ended", async () => {
+      if (windowModeRef.current !== "normal") return;
+      const [position, monitor] = await Promise.all([
+        currentWindow.outerPosition(),
+        currentWindow.currentMonitor()
+      ]);
+      if (monitor && position.y <= monitor.position.y + 25) {
+        await enterRetractedRef.current();
+      } else {
+        setSnapHint(false);
+      }
+    }).then((stop) => {
+      if (cancelled) stop();
+      else unlisten = stop;
+    });
+
+    return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, []);
