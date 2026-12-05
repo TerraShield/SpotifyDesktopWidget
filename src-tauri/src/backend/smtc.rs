@@ -21,8 +21,8 @@ pub struct PlaybackSnapshot {
 
 /// Reads the Spotify session exposed by Windows System Media Transport Controls.
 ///
-/// This is intentionally a one-shot probe. A long-lived event-driven monitor will be
-/// introduced only after this API has been validated on supported Windows versions.
+/// This one-shot probe is retained for diagnostics and as a fallback to the
+/// event-driven monitor.
 #[cfg(windows)]
 pub fn read_spotify_session() -> Result<Option<PlaybackSnapshot>, String> {
     use windows::{
