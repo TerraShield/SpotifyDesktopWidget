@@ -268,6 +268,25 @@ fn get_page<T: for<'de> Deserialize<'de>>(
         .map_err(|_| "Spotify a renvoyé une réponse de bibliothèque illisible.".to_string())
 }
 
+/// Opens a Spotify playlist or track in the user's default Spotify handler/browser.
+pub fn open_in_spotify(uri: &str) -> Result<(), String> {
+    let (kind, id) = uri
+        .strip_prefix("spotify:")
+        .and_then(|value| value.split_once(':'))
+        .ok_or_else(|| "URI Spotify invalide.".to_string())?;
+
+    if !matches!(kind, "playlist" | "track")
+        || id.is_empty()
+        || id.len() > 64
+        || !id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err("Seules les playlists et les morceaux Spotify peuvent être ouverts.".into());
+    }
+
+    open::that(format!("https://open.spotify.com/{kind}/{id}"))
+        .map_err(|_| "Impossible d'ouvrir le contenu dans Spotify.".to_string())
+}
+
 fn validate_playlist_id(playlist_id: &str) -> Result<(), String> {
     if playlist_id.is_empty()
         || playlist_id.len() > 64
