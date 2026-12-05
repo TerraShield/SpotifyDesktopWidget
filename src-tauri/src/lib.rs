@@ -279,7 +279,7 @@ mod native_window_drag {
                 let mut last_position = (origin.x, origin.y);
 
                 loop {
-                    if unsafe { GetAsyncKeyState(VK_LBUTTON) } & 0x8000 == 0 {
+                    if (unsafe { GetAsyncKeyState(VK_LBUTTON) } as u16) & 0x8000 == 0 {
                         break;
                     }
 
