@@ -355,7 +355,12 @@ mod tests {
         let track = page.items[0].item.as_ref().unwrap();
         assert_eq!(track.name, "Example track");
         assert_eq!(track.artists[0].name, "Example artist");
+        assert_eq!(track.duration_ms, Some(192000));
         assert_eq!(track.item_type.as_deref(), Some("track"));
+
+        let serialized = serde_json::to_value(track).unwrap();
+        assert_eq!(serialized["durationMs"], 192000);
+        assert!(serialized.get("duration_ms").is_none());
     }
 
     #[test]
@@ -374,6 +379,10 @@ mod tests {
 
         let playlist: super::PlaylistResponse = serde_json::from_str(playlist_json).unwrap();
         assert_eq!(playlist.items.unwrap().total, 12);
+        assert_eq!(
+            playlist.owner.unwrap().display_name.as_deref(),
+            Some("Listener")
+        );
 
         let item_json = r#"{
             "track": {
