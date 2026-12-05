@@ -83,6 +83,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
   const [playingUri, setPlayingUri] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   async function loadPlaylists(reset: boolean) {
     setBusy(true);
@@ -147,12 +148,13 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
     if (!track.uri?.startsWith("spotify:track:") || track.isPlayable === false || track.type === "episode") return;
     setPlayingUri(track.uri);
     setError(null);
+    setActionError(null);
     setMessage(null);
     try {
       await invoke("spotify_play_track", { trackUri: track.uri });
       setMessage(`Lecture demandée : ${track.name}`);
     } catch (reason) {
-      setError(String(reason));
+      setActionError(String(reason));
     } finally {
       setPlayingUri(null);
     }
@@ -162,7 +164,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
     try {
       await invoke("spotify_open_content", { uri });
     } catch (reason) {
-      setError(String(reason));
+      setActionError(String(reason));
     }
   }
 
@@ -316,6 +318,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
 
       {busy && <div className="library-feedback">Chargement depuis Spotify…</div>}
       {message && <div className="library-success">{message}</div>}
+      {actionError && <div className="library-error">{actionError}</div>}
       {error && (
         <div className="library-error">
           <span>{error}</span>
