@@ -15,7 +15,7 @@ type SpotifyTrack = {
   artists: { name: string }[];
   album: { name: string; images: SpotifyImage[] } | null;
   isPlayable: boolean | null;
-  itemType: string | null;
+  type: string | null;
 };
 
 type Playlist = {
@@ -62,7 +62,7 @@ function formatDuration(milliseconds: number | null): string {
 function trackSubtitle(track: SpotifyTrack): string {
   const artists = track.artists.map((artist) => artist.name).filter(Boolean).join(", ");
   if (artists) return artists;
-  return track.itemType === "episode" ? "Épisode" : "Artiste inconnu";
+  return track.type === "episode" ? "Épisode" : "Artiste inconnu";
 }
 
 type LibraryPanelProps = {
@@ -144,7 +144,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
   }
 
   async function playTrack(track: SpotifyTrack) {
-    if (!track.uri || track.isPlayable === false || track.itemType === "episode") return;
+    if (!track.uri || track.isPlayable === false || track.type === "episode") return;
     setPlayingUri(track.uri);
     setError(null);
     setMessage(null);
@@ -191,7 +191,7 @@ export function LibraryPanel({ onRequestAuthorization }: LibraryPanelProps) {
 
     const canPlay = Boolean(track.uri)
       && track.isPlayable !== false
-      && track.itemType !== "episode";
+      && track.type !== "episode";
 
     return (
       <div className="library-track" key={track.uri || `track-${index}`}>
