@@ -5,7 +5,6 @@ import { listen } from "@tauri-apps/api/event";
 import { LibraryPanel } from "./LibraryPanel";
 
 type IntegrationStatus = "not_implemented" | "not_configured" | "ready" | "unavailable";
-
 type BackendStatus = {
   version: string;
   uptimeSeconds: number;
@@ -14,13 +13,7 @@ type BackendStatus = {
   lyrics: IntegrationStatus;
   secureStorage: IntegrationStatus;
 };
-
-type RuntimeInfo = {
-  appVersion: string;
-  desktopLayer: string;
-  backend: BackendStatus;
-};
-
+type RuntimeInfo = { appVersion: string; desktopLayer: string; backend: BackendStatus };
 type PlaybackSnapshot = {
   sourceAppId: string;
   title: string;
@@ -32,31 +25,101 @@ type PlaybackSnapshot = {
   playbackStatus: string;
   timelineUpdatedAtUnixMs: number | null;
 };
-
 type PlaybackCommand =
   | "spotify_resume_playback"
   | "spotify_pause_playback"
   | "spotify_next_track"
   | "spotify_previous_track";
 
-function formatStatus(status: IntegrationStatus): string {
-  switch (status) {
-    case "ready":
-      return "Connecté";
-    case "not_configured":
-      return "Non connecté";
-    case "unavailable":
-      return "Indisponible";
-    case "not_implemented":
-      return "À implémenter";
-  }
-}
-
 function formatTime(milliseconds: number): string {
   const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+  return String(Math.floor(totalSeconds / 60)) + ":" + String(totalSeconds % 60).padStart(2, "0");
+}
+
+type PlayerPanelProps = {
+  snapshot: PlaybackSnapshot | null;
+  currentPositionMs: number;
+  progressPercent: number;
+  connected: boolean;
+  busy: boolean;
+  feedback: string | null;
+  sessionMessage: string | null;
+  onCommand: (command: PlaybackCommand) => void;
+  onOpenLibrary: () => void;
+};
+
+function PlayerPanel(props: PlayerPanelProps) {
+  const snapshot = props.snapshot;
+  const disabled = !props.connected || props.busy;
+
+  return (
+    <section className="glass-panel player-panel">
+      <div className="panel-heading">
+        <div>
+          <span className="eyebrow">LECTEUR</span>
+          <h1>À l'écoute</h1>
+        </div>
+        <button className="icon-button" onClick={props.onOpenLibrary} aria-label="Ouvrir la bibliothèque" title="Bibliothèque">☷</button>
+      </div>
+
+      <div className="track-artwork" aria-hidden="true">
+        <div className="artwork-orbit artwork-orbit-one" />
+        <div className="artwork-orbit artwork-orbit-two" />
+        <span>♫</span>
+      </div>
+
+      <div className="track-information">
+        <span className="track-state">{snapshot ? (snapshot.isPlaying ? "EN LECTURE" : "EN PAUSE") : "EN ATTENTE"}</span>
+        <h2 title={snapshot ? snapshot.title : "Aucun morceau détecté"}>{snapshot ? snapshot.title : "Aucun morceau détecté"}</h2>
+        <p title={snapshot ? snapshot.artist : "Lance Spotify pour commencer"}>{snapshot ? snapshot.artist : "Lance Spotify pour commencer"}</p>
+        {snapshot && snapshot.album ? <span className="track-album">{snapshot.album}</span> : null}
+      </div>
+
+      <div className="progress-section">
+        <div className="progress-track" role="progressbar" aria-label="Progression du morceau" aria-valuemin={0} aria-valuemax={snapshot ? snapshot.durationMs : 0} aria-valuenow={props.currentPositionMs}>
+          <div className="progress-fill" style={{ width: String(props.progressPercent) + "%" }} />
+        </div>
+        <div className="progress-times">
+          <span>{formatTime(props.currentPositionMs)}</span>
+          <span>{snapshot && snapshot.durationMs > 0 ? formatTime(snapshot.durationMs) : "--:--"}</span>
+        </div>
+      </div>
+
+      <div className="player-controls" aria-label="Contrôles de lecture">
+        <button className="transport-button" aria-label="Morceau précédent" title="Précédent" disabled={disabled} onClick={() => props.onCommand("spotify_previous_track")}>|◀</button>
+        <button className="transport-button primary" aria-label={snapshot && snapshot.isPlaying ? "Mettre en pause" : "Reprendre la lecture"} title={snapshot && snapshot.isPlaying ? "Pause" : "Lecture"} disabled={disabled} onClick={() => props.onCommand(snapshot && snapshot.isPlaying ? "spotify_pause_playback" : "spotify_resume_playback")}>{snapshot && snapshot.isPlaying ? "Ⅱ" : "▶"}</button>
+        <button className="transport-button" aria-label="Morceau suivant" title="Suivant" disabled={disabled} onClick={() => props.onCommand("spotify_next_track")}>▶|</button>
+      </div>
+
+      <div className="player-feedback" aria-live="polite">
+        {props.feedback || (!props.connected ? "Connecte Spotify pour activer les commandes." : props.sessionMessage || "Synchronisé avec Windows")}
+      </div>
+    </section>
+  );
+}
+
+function LyricsPanel({ snapshot }: { snapshot: PlaybackSnapshot | null }) {
+  return (
+    <section className="glass-panel lyrics-panel">
+      <div className="lyrics-heading">
+        <span className="eyebrow">PAROLES</span>
+        <span className="lyrics-mode">SYNCHRONISATION À VENIR</span>
+      </div>
+      <div className="lyrics-stage">
+        <div className="lyrics-orb" aria-hidden="true" />
+        <span className="lyrics-kicker">{snapshot ? "MORCEAU EN COURS" : "ESPACE MUSICAL"}</span>
+        <h2>{snapshot ? snapshot.title : "Les paroles prendront vie ici."}</h2>
+        <p>{snapshot ? snapshot.artist : "Lance un morceau sur Spotify pour commencer."}</p>
+        <div className="lyrics-divider" />
+        <span className="lyrics-empty-title">En attente des paroles</span>
+        <span className="lyrics-empty-copy">Les lignes originales et leur synchronisation apparaîtront dans cet espace.</span>
+      </div>
+      <div className="lyrics-footer">
+        <span>ORIGINAL</span>
+        <span>ROMANISATION · AUTO</span>
+      </div>
+    </section>
+  );
 }
 
 function App() {
@@ -70,15 +133,16 @@ function App() {
   const [smtcReceivedAt, setSmtcReceivedAt] = useState<number | null>(null);
   const [smtcMessage, setSmtcMessage] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(Date.now());
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   async function inspectRuntime() {
     try {
-      const [appVersion, desktopLayer, backend] = await Promise.all([
+      const result = await Promise.all([
         getVersion(),
         invoke<string>("desktop_layer_status"),
         invoke<BackendStatus>("backend_status")
       ]);
-      setRuntimeInfo({ appVersion, desktopLayer, backend });
+      setRuntimeInfo({ appVersion: result[0], desktopLayer: result[1], backend: result[2] });
       setRuntimeError(null);
     } catch (error) {
       setRuntimeError(String(error));
@@ -90,7 +154,7 @@ function App() {
     setAuthMessage(null);
     try {
       await invoke("start_spotify_auth");
-      setAuthMessage("Le navigateur va s'ouvrir pour autoriser Spotify. Après validation, actualise le statut ici.");
+      setAuthMessage("Autorisation Spotify ouverte dans ton navigateur.");
     } catch (error) {
       setAuthMessage(String(error));
     } finally {
@@ -103,6 +167,7 @@ function App() {
       await invoke("disconnect_spotify");
       setAuthMessage("Compte Spotify déconnecté.");
       setPlayerMessage(null);
+      setLibraryOpen(false);
       await inspectRuntime();
     } catch (error) {
       setAuthMessage(String(error));
@@ -122,13 +187,19 @@ function App() {
     }
   }
 
-  useEffect(() => {
-    void inspectRuntime();
-  }, []);
+  useEffect(() => { void inspectRuntime(); }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(Date.now()), 500);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLibraryOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
   }, []);
 
   useEffect(() => {
@@ -137,196 +208,101 @@ function App() {
 
     async function startPlaybackMonitoring() {
       try {
-        // Register the listener before starting the worker so the initial
-        // playback snapshot cannot be missed.
-        const stopListening = await listen<PlaybackSnapshot | null>(
-          "smtc-playback",
-          (event) => {
-            setSmtcSnapshot(event.payload);
-            setSmtcReceivedAt(Date.now());
-            setSmtcMessage(
-              event.payload
-                ? null
-                : "Aucune session Spotify n'est actuellement exposée par Windows."
-            );
-          }
-        );
-
+        const stopListening = await listen<PlaybackSnapshot | null>("smtc-playback", (event) => {
+          setSmtcSnapshot(event.payload);
+          setSmtcReceivedAt(Date.now());
+          setSmtcMessage(event.payload ? null : "Aucune session Spotify n'est actuellement exposée par Windows.");
+        });
         if (cancelled) {
           stopListening();
           return;
         }
-
         unlisten = stopListening;
         await invoke("start_smtc_monitor");
       } catch (error) {
-        if (!cancelled) {
-          setSmtcMessage(`Monitoring Windows indisponible : ${String(error)}`);
-        }
+        if (!cancelled) setSmtcMessage("Monitoring Windows indisponible : " + String(error));
       }
     }
 
     void startPlaybackMonitoring();
-
     return () => {
       cancelled = true;
       unlisten?.();
-      void invoke("stop_smtc_monitor").catch((error) => {
-        console.error("Could not stop Windows media monitoring:", error);
-      });
+      void invoke("stop_smtc_monitor").catch((error) => console.error("Could not stop Windows media monitoring:", error));
     };
   }, []);
 
   const currentPositionMs = smtcSnapshot
     ? Math.min(
         smtcSnapshot.durationMs > 0 ? smtcSnapshot.durationMs : Number.MAX_SAFE_INTEGER,
-        smtcSnapshot.positionMs +
-          (smtcSnapshot.isPlaying && smtcReceivedAt !== null
-            ? Math.max(0, clockNow - smtcReceivedAt)
-            : 0)
+        smtcSnapshot.positionMs + (smtcSnapshot.isPlaying && smtcReceivedAt !== null ? Math.max(0, clockNow - smtcReceivedAt) : 0)
       )
     : 0;
-  const progressPercent =
-    smtcSnapshot && smtcSnapshot.durationMs > 0
-      ? Math.min(100, (currentPositionMs / smtcSnapshot.durationMs) * 100)
-      : 0;
+  const progressPercent = smtcSnapshot && smtcSnapshot.durationMs > 0
+    ? Math.min(100, (currentPositionMs / smtcSnapshot.durationMs) * 100)
+    : 0;
   const spotifyConnected = runtimeInfo?.backend.spotifyAuth === "ready";
-  const controlsDisabled = !spotifyConnected || playerBusy;
 
   return (
-    <main className="window-shell">
+    <main className="window-shell glass-background">
       <header className="titlebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
           <span className="brand-mark">♫</span>
-          <span>Spotify Desktop Widget</span>
+          <span className="brand-name">Spotify Desktop Widget</span>
         </div>
-        <div className="window-controls">
-          <button className="window-control" aria-label="Minimize" onClick={() => invoke("minimize_window")}>−</button>
-          <button className="window-control close" aria-label="Hide to tray" onClick={() => invoke("hide_window")}>×</button>
+        <div className="header-actions">
+          <div className={"connection-state " + (spotifyConnected ? "is-connected" : "")}>
+            <span className="connection-dot" />
+            {spotifyConnected ? "Connecté" : "Déconnecté"}
+          </div>
+          {spotifyConnected
+            ? <button className="header-button" onClick={() => void disconnectSpotify()}>Déconnecter</button>
+            : <button className="header-button connect-button" onClick={() => void connectSpotify()} disabled={authBusy}>{authBusy ? "Ouverture…" : "Connecter Spotify"}</button>}
+          <div className="window-controls">
+            <button className="window-control" aria-label="Minimiser" onClick={() => void invoke("minimize_window")}>−</button>
+            <button className="window-control close" aria-label="Masquer dans la zone de notification" onClick={() => void invoke("hide_window")}>×</button>
+          </div>
         </div>
       </header>
 
-      <section className="welcome">
-        <div className="eyebrow">JALON 5 · LECTEUR SPOTIFY</div>
-        <h1>Ton espace musical.</h1>
-        <p className="subtitle">
-          Le lecteur suit la session Spotify exposée par Windows et transmet les commandes
-          de lecture à Spotify via ton compte connecté.
-        </p>
+      {(authMessage || runtimeError) && (
+        <div className={"app-notice " + (runtimeError ? "notice-error" : "")} role="status">{runtimeError || authMessage}</div>
+      )}
 
-        <div className="panel-preview">
-          <article className="preview-card player-card">
-            <div className="card-label">LECTEUR</div>
-            <div className="track-overview">
-              <div className="disc-placeholder" aria-hidden="true">♫</div>
-              <div className="track-copy">
-                <strong>{smtcSnapshot?.title || "Aucun morceau détecté"}</strong>
-                <span>{smtcSnapshot?.artist || "Lance Spotify pour commencer"}</span>
-                {smtcSnapshot?.album && <span className="track-album">{smtcSnapshot.album}</span>}
-              </div>
-            </div>
-
-            <div className="progress-section">
-              <div
-                className="progress-track"
-                role="progressbar"
-                aria-label="Progression du morceau"
-                aria-valuemin={0}
-                aria-valuemax={smtcSnapshot?.durationMs || 0}
-                aria-valuenow={currentPositionMs}
-              >
-                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-              </div>
-              <div className="progress-times">
-                <span>{formatTime(currentPositionMs)}</span>
-                <span>{smtcSnapshot && smtcSnapshot.durationMs > 0 ? formatTime(smtcSnapshot.durationMs) : "--:--"}</span>
-              </div>
-            </div>
-
-            <div className="player-controls" aria-label="Contrôles de lecture">
-              <button
-                className="transport-button"
-                aria-label="Morceau précédent"
-                title="Morceau précédent"
-                disabled={controlsDisabled}
-                onClick={() => void sendPlaybackCommand("spotify_previous_track")}
-              >|◀</button>
-              <button
-                className="transport-button primary"
-                aria-label={smtcSnapshot?.isPlaying ? "Mettre en pause" : "Reprendre la lecture"}
-                title={smtcSnapshot?.isPlaying ? "Pause" : "Lecture"}
-                disabled={controlsDisabled}
-                onClick={() => void sendPlaybackCommand(
-                  smtcSnapshot?.isPlaying ? "spotify_pause_playback" : "spotify_resume_playback"
-                )}
-              >{smtcSnapshot?.isPlaying ? "Ⅱ" : "▶"}</button>
-              <button
-                className="transport-button"
-                aria-label="Morceau suivant"
-                title="Morceau suivant"
-                disabled={controlsDisabled}
-                onClick={() => void sendPlaybackCommand("spotify_next_track")}
-              >▶|</button>
-            </div>
-
-            <div className="player-feedback" aria-live="polite">
-              {playerMessage || (!spotifyConnected
-                ? "Connecte ton compte Spotify pour activer les commandes."
-                : smtcMessage || (smtcSnapshot?.isPlaying ? "En lecture" : "En pause"))}
-            </div>
-            {smtcSnapshot && (
-              <div className="session-meta">
-                Session Windows · {smtcSnapshot.playbackStatus}
-              </div>
-            )}
-          </article>
-
-          <article className="preview-card lyrics-card">
-            <div className="card-label">PAROLES</div>
-            <div className="lyrics-lines">
-              <span className="muted-line">Les paroles originales</span>
-              <strong>La romanisation apparaîtra ici</strong>
-              <span className="muted-line">Synchronisation à venir</span>
-            </div>
-          </article>
-        </div>
-
-        {spotifyConnected && (
-          <LibraryPanel onRequestAuthorization={() => void connectSpotify()} />
-        )}
-
-        <div className="status-area">
-          <div className="auth-actions">
-            <button className="secondary-button" onClick={connectSpotify} disabled={authBusy}>
-              {authBusy ? "Ouverture…" : "Connecter Spotify"}
-            </button>
-            <button className="secondary-button" onClick={disconnectSpotify}>
-              Déconnecter
-            </button>
-            <button className="secondary-button" onClick={inspectRuntime}>
-              Actualiser le statut
-            </button>
-          </div>
-          {authMessage && <p className="runtime-info">{authMessage}</p>}
-          {runtimeInfo && (
-            <div className="runtime-info">
-              <p>
-                Tauri {runtimeInfo.appVersion} · Backend Rust {runtimeInfo.backend.version}
-              </p>
-              <p>Bureau Windows : {runtimeInfo.desktopLayer}</p>
-              <p>OAuth Spotify : {formatStatus(runtimeInfo.backend.spotifyAuth)}</p>
-              <p>Lecture : {formatStatus(runtimeInfo.backend.playback)}</p>
-              <p>Paroles : {formatStatus(runtimeInfo.backend.lyrics)}</p>
-              <p>Gestionnaire d’identifiants : {formatStatus(runtimeInfo.backend.secureStorage)}</p>
-            </div>
+      <section className="desktop-layout">
+        <div className="player-column">
+          <PlayerPanel
+            snapshot={smtcSnapshot}
+            currentPositionMs={currentPositionMs}
+            progressPercent={progressPercent}
+            connected={spotifyConnected}
+            busy={playerBusy}
+            feedback={playerMessage}
+            sessionMessage={smtcMessage}
+            onCommand={(command) => void sendPlaybackCommand(command)}
+            onOpenLibrary={() => setLibraryOpen(true)}
+          />
+          {spotifyConnected && (
+            <>
+              <button className={"drawer-backdrop " + (libraryOpen ? "is-open" : "")} aria-label="Fermer la bibliothèque" tabIndex={libraryOpen ? 0 : -1} onClick={() => setLibraryOpen(false)} />
+              <aside className={"library-drawer " + (libraryOpen ? "is-open" : "")} aria-hidden={!libraryOpen} aria-label="Bibliothèque Spotify">
+                <div className="drawer-topline">
+                  <span className="eyebrow">TA COLLECTION</span>
+                  <button className="icon-button drawer-close" onClick={() => setLibraryOpen(false)} aria-label="Fermer la bibliothèque">×</button>
+                </div>
+                <LibraryPanel onRequestAuthorization={() => void connectSpotify()} />
+              </aside>
+            </>
           )}
-          {runtimeError && <p className="runtime-error">{runtimeError}</p>}
+        </div>
+        <div className="lyrics-column">
+          <LyricsPanel snapshot={smtcSnapshot} />
         </div>
       </section>
 
-      <footer>
-        <span>{spotifyConnected ? "SPOTIFY CONNECTÉ" : "NON CONNECTÉ"}</span>
-        <span>Jetons protégés par Windows</span>
+      <footer className="app-footer">
+        <span>{smtcSnapshot ? "SESSION WINDOWS ACTIVE" : "EN ATTENTE D’UNE SESSION"}</span>
+        <span>SPOTIFY DESKTOP WIDGET</span>
       </footer>
     </main>
   );
