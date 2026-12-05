@@ -22,10 +22,15 @@
         "center": true,
         "resizable": true,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
         "alwaysOnTop": false,
         "visible": true,
-        "skipTaskbar": false
+        "skipTaskbar": false,
+        "windowEffects": {
+          "effects": [
+            "acrylic"
+          ]
+        }
       }
     ],
     "security": {
@@ -34,7 +39,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "category": "Music",
     "shortDescription": "Spotify desktop player and lyrics widget"
   }
