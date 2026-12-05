@@ -248,6 +248,11 @@ function App() {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = window.setTimeout(() => {
       if (windowModeRef.current !== "expanded") return;
+
+      // Keep the mini-player expanded while the pointer is still over its surface.
+      const miniPlayer = document.querySelector(".mini-player");
+      if (miniPlayer?.matches(":hover")) return;
+
       void invoke("set_retracted_window", { height: 5 }).then(() => {
         updateWindowMode("compact");
       }).catch((error) => console.error("Could not compact the retracted window:", error));
