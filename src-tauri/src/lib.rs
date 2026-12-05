@@ -137,6 +137,23 @@ fn stop_smtc_monitor(state: State<'_, backend::AppState>) -> Result<(), String> 
 }
 
 #[tauri::command]
+fn start_custom_window_drag(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        native_window_drag::start(app, window)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (app, window);
+        Err("Custom window dragging is only available on Windows.".to_string())
+    }
+}
+
+#[tauri::command]
 fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|error| error.to_string())
 }
@@ -187,68 +204,129 @@ fn tray_icon() -> Image<'static> {
 
 
 #[cfg(windows)]
-mod native_window_events {
-    use std::sync::OnceLock;
-    use tauri::{AppHandle, Emitter, Manager};
-    use windows::Win32::{
-        Foundation::HWND,
-        UI::{
-            Accessibility::{SetWinEventHook, HWINEVENTHOOK},
-            WindowsAndMessaging::{EVENT_SYSTEM_MOVESIZEEND, WINEVENT_OUTOFCONTEXT},
-        },
+mod native_window_drag {
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+        time::Duration,
     };
 
-    static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
-    static MAIN_WINDOW_HANDLE: OnceLock<isize> = OnceLock::new();
+    use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-    pub fn install(app: &AppHandle) -> Result<(), String> {
-        let window = app.get_webview_window("main")
-            .ok_or_else(|| "Main window not found while installing move-end hook.".to_string())?;
-        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-
-        APP_HANDLE.set(app.clone())
-            .map_err(|_| "Native window event hook was already initialized.".to_string())?;
-        MAIN_WINDOW_HANDLE.set(hwnd.0 as isize)
-            .map_err(|_| "Main window handle was already initialized.".to_string())?;
-
-        let hook: HWINEVENTHOOK = unsafe {
-            SetWinEventHook(
-                EVENT_SYSTEM_MOVESIZEEND,
-                EVENT_SYSTEM_MOVESIZEEND,
-                None,
-                Some(on_window_move_end),
-                0,
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            )
-        };
-
-        if hook.is_invalid() {
-            return Err("Windows could not register the move-end event hook.".to_string());
-        }
-        Ok(())
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Point {
+        x: i32,
+        y: i32,
     }
 
-    unsafe extern "system" fn on_window_move_end(
-        _hook: HWINEVENTHOOK,
-        event: u32,
-        hwnd: HWND,
-        _object_id: i32,
-        _child_id: i32,
-        _event_thread_id: u32,
-        _event_time: u32,
-    ) {
-        if event != EVENT_SYSTEM_MOVESIZEEND
-            || MAIN_WINDOW_HANDLE.get().copied() != Some(hwnd.0 as isize)
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn SetWindowPos(
+            hwnd: isize,
+            insert_after: isize,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
+    }
+
+    const VK_LBUTTON: i32 = 0x01;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const POSITION_FLAGS: u32 = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+
+    static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    pub fn start(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+        if DRAG_ACTIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
         {
-            return;
+            return Ok(());
         }
 
-        if let Some(app) = APP_HANDLE.get() {
-            if let Err(error) = app.emit("window-move-ended", ()) {
-                eprintln!("Could not emit native window move-end event: {error}");
+        let start_result = (|| {
+            let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+            let origin = window.outer_position().map_err(|error| error.to_string())?;
+            let mut cursor = Point::default();
+
+            if unsafe { GetCursorPos(&mut cursor) } == 0 {
+                return Err("Windows could not read the cursor position.".to_string());
             }
-        }
+
+            Ok((hwnd.0 as isize, origin, cursor))
+        })();
+
+        let (hwnd, origin, initial_cursor) = match start_result {
+            Ok(values) => values,
+            Err(error) => {
+                DRAG_ACTIVE.store(false, Ordering::Release);
+                return Err(error);
+            }
+        };
+
+        thread::Builder::new()
+            .name("spotify-widget-window-drag".to_string())
+            .spawn(move || {
+                let offset_x = initial_cursor.x.saturating_sub(origin.x);
+                let offset_y = initial_cursor.y.saturating_sub(origin.y);
+                let mut last_position = (origin.x, origin.y);
+
+                loop {
+                    if unsafe { GetAsyncKeyState(VK_LBUTTON) } & 0x8000 == 0 {
+                        break;
+                    }
+
+                    let mut cursor = Point::default();
+                    if unsafe { GetCursorPos(&mut cursor) } == 0 {
+                        break;
+                    }
+
+                    let next_position = (
+                        cursor.x.saturating_sub(offset_x),
+                        cursor.y.saturating_sub(offset_y),
+                    );
+
+                    if next_position != last_position {
+                        let moved = unsafe {
+                            SetWindowPos(
+                                hwnd,
+                                0,
+                                next_position.0,
+                                next_position.1,
+                                0,
+                                0,
+                                POSITION_FLAGS,
+                            )
+                        };
+
+                        if moved == 0 {
+                            break;
+                        }
+                        last_position = next_position;
+                    }
+
+                    // Poll independently of React/WebView rendering for low-latency tracking.
+                    thread::sleep(Duration::from_millis(8));
+                }
+
+                DRAG_ACTIVE.store(false, Ordering::Release);
+                if let Err(error) = app.emit("window-move-ended", ()) {
+                    eprintln!("Could not emit custom window move-end event: {error}");
+                }
+            })
+            .map_err(|error| {
+                DRAG_ACTIVE.store(false, Ordering::Release);
+                format!("Could not start the native window-drag worker: {error}")
+            })?;
+
+        Ok(())
     }
 }
 
@@ -283,17 +361,13 @@ pub fn run() {
             detect_windows_media_session,
             start_smtc_monitor,
             stop_smtc_monitor,
+            start_custom_window_drag,
             minimize_window,
             hide_window,
             show_window
         ])
         .setup(|app| {
             backend::spotify::start_refresh_worker(app.handle().clone());
-
-            #[cfg(windows)]
-            if let Err(error) = native_window_events::install(app.handle()) {
-                eprintln!("Could not install native window move-end hook: {error}");
-            }
 
             if let Err(error) = app.global_shortcut().register("Ctrl+Alt+Space") {
                 eprintln!("Could not register Ctrl+Alt+Space: {error}");
