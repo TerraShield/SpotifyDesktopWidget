@@ -190,6 +190,101 @@ function App() {
   const [smtcMessage, setSmtcMessage] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(Date.now());
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [windowMode, setWindowMode] = useState<WindowMode>("normal");
+  const [snapHint, setSnapHint] = useState(false);
+  const windowModeRef = useRef<WindowMode>("normal");
+  const savedGeometryRef = useRef<SavedWindowGeometry | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const enterRetractedRef = useRef<() => Promise<void>>(async () => {});
+  const restoreNormalRef = useRef<() => Promise<void>>(async () => {});
+  const currentWindow = getCurrentWindow();
+
+  function updateWindowMode(nextMode: WindowMode) {
+    windowModeRef.current = nextMode;
+    setWindowMode(nextMode);
+  }
+
+  async function enterRetractedMode() {
+    if (windowModeRef.current !== "normal") return;
+
+    const [position, size, currentMonitor] = await Promise.all([
+      currentWindow.outerPosition(),
+      currentWindow.outerSize(),
+      currentWindow.currentMonitor()
+    ]);
+    const monitor = currentMonitor ?? await currentWindow.primaryMonitor();
+    if (!monitor) return;
+
+    savedGeometryRef.current = {
+      x: position.x,
+      y: position.y,
+      width: size.width,
+      height: size.height
+    };
+
+    const bandWidth = 440;
+    const bandX = Math.max(
+      monitor.position.x,
+      Math.min(
+        Math.round(position.x + size.width / 2 - bandWidth / 2),
+        monitor.position.x + monitor.size.width - bandWidth
+      )
+    );
+
+    updateWindowMode("retracting");
+    setLibraryOpen(false);
+    setSnapHint(false);
+
+    await currentWindow.setMinSize(new PhysicalSize(400, 64));
+    await currentWindow.setSize(new PhysicalSize(bandWidth, 145));
+    await currentWindow.setPosition(new PhysicalPosition(bandX, monitor.position.y));
+
+    window.setTimeout(() => {
+      if (windowModeRef.current !== "retracting") return;
+      void currentWindow.setSize(new PhysicalSize(bandWidth, 64)).then(() => {
+        updateWindowMode("compact");
+      });
+    }, 230);
+  }
+
+  async function expandMiniPlayer() {
+    if (windowModeRef.current !== "compact") return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    updateWindowMode("expanded");
+    await currentWindow.setSize(new PhysicalSize(440, 145));
+  }
+
+  function scheduleMiniPlayerCollapse() {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      if (windowModeRef.current !== "expanded") return;
+      void currentWindow.setSize(new PhysicalSize(440, 64)).then(() => {
+        updateWindowMode("compact");
+      });
+    }, 1200);
+  }
+
+  async function restoreNormalMode() {
+    const saved = savedGeometryRef.current;
+    if (!saved || windowModeRef.current === "normal" || windowModeRef.current === "restoring") return;
+
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    updateWindowMode("restoring");
+
+    await currentWindow.setMinSize(new PhysicalSize(780, 520));
+    await currentWindow.setSize(new PhysicalSize(saved.width, saved.height));
+    await currentWindow.setPosition(new PhysicalPosition(saved.x, saved.y));
+    await currentWindow.setFocus();
+
+    savedGeometryRef.current = null;
+    window.setTimeout(() => updateWindowMode("normal"), 180);
+  }
+
+  enterRetractedRef.current = enterRetractedMode;
+  restoreNormalRef.current = restoreNormalMode;
+
 
   async function inspectRuntime() {
     try {
