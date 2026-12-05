@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 type IntegrationStatus = "not_implemented" | "not_configured" | "ready" | "unavailable";
 
@@ -114,6 +115,51 @@ function App() {
 
   useEffect(() => {
     void inspectRuntime();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+
+    async function startPlaybackMonitoring() {
+      try {
+        // Register the listener before starting the worker so the initial
+        // playback snapshot cannot be missed.
+        const stopListening = await listen<PlaybackSnapshot | null>(
+          "smtc-playback",
+          (event) => {
+            setSmtcSnapshot(event.payload);
+            setSmtcMessage(
+              event.payload
+                ? null
+                : "Aucune session Spotify n'est actuellement exposée par Windows."
+            );
+          }
+        );
+
+        if (cancelled) {
+          stopListening();
+          return;
+        }
+
+        unlisten = stopListening;
+        await invoke("start_smtc_monitor");
+      } catch (error) {
+        if (!cancelled) {
+          setSmtcMessage(`Monitoring Windows indisponible : ${String(error)}`);
+        }
+      }
+    }
+
+    void startPlaybackMonitoring();
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      void invoke("stop_smtc_monitor").catch((error) => {
+        console.error("Could not stop Windows media monitoring:", error);
+      });
+    };
   }, []);
 
   return (
