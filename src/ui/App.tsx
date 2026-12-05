@@ -32,6 +32,12 @@ type PlaybackSnapshot = {
   timelineUpdatedAtUnixMs: number | null;
 };
 
+type PlaybackCommand =
+  | "spotify_resume_playback"
+  | "spotify_pause_playback"
+  | "spotify_next_track"
+  | "spotify_previous_track";
+
 function formatStatus(status: IntegrationStatus): string {
   switch (status) {
     case "ready":
@@ -46,7 +52,7 @@ function formatStatus(status: IntegrationStatus): string {
 }
 
 function formatTime(milliseconds: number): string {
-  const totalSeconds = Math.floor(milliseconds / 1000);
+  const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
@@ -57,9 +63,12 @@ function App() {
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
-  const [smtcBusy, setSmtcBusy] = useState(false);
+  const [playerBusy, setPlayerBusy] = useState(false);
+  const [playerMessage, setPlayerMessage] = useState<string | null>(null);
   const [smtcSnapshot, setSmtcSnapshot] = useState<PlaybackSnapshot | null>(null);
+  const [smtcReceivedAt, setSmtcReceivedAt] = useState<number | null>(null);
   const [smtcMessage, setSmtcMessage] = useState<string | null>(null);
+  const [clockNow, setClockNow] = useState(Date.now());
 
   async function inspectRuntime() {
     try {
@@ -80,7 +89,7 @@ function App() {
     setAuthMessage(null);
     try {
       await invoke("start_spotify_auth");
-      setAuthMessage("Le navigateur va s'ouvrir pour autoriser Spotify. Après validation, reviens ici et actualise le statut.");
+      setAuthMessage("Le navigateur va s'ouvrir pour autoriser Spotify. Après validation, actualise le statut ici.");
     } catch (error) {
       setAuthMessage(String(error));
     } finally {
@@ -92,29 +101,33 @@ function App() {
     try {
       await invoke("disconnect_spotify");
       setAuthMessage("Compte Spotify déconnecté.");
+      setPlayerMessage(null);
       await inspectRuntime();
     } catch (error) {
       setAuthMessage(String(error));
     }
   }
 
-  async function detectWindowsMediaSession() {
-    setSmtcBusy(true);
-    setSmtcMessage(null);
+  async function sendPlaybackCommand(command: PlaybackCommand) {
+    setPlayerBusy(true);
+    setPlayerMessage(null);
     try {
-      const snapshot = await invoke<PlaybackSnapshot | null>("detect_windows_media_session");
-      setSmtcSnapshot(snapshot);
-      setSmtcMessage(snapshot ? null : "Aucune session Spotify n'est actuellement exposée par Windows.");
+      await invoke(command);
+      setPlayerMessage("Commande envoyée à Spotify.");
     } catch (error) {
-      setSmtcSnapshot(null);
-      setSmtcMessage(String(error));
+      setPlayerMessage(String(error));
     } finally {
-      setSmtcBusy(false);
+      setPlayerBusy(false);
     }
   }
 
   useEffect(() => {
     void inspectRuntime();
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -129,6 +142,7 @@ function App() {
           "smtc-playback",
           (event) => {
             setSmtcSnapshot(event.payload);
+            setSmtcReceivedAt(Date.now());
             setSmtcMessage(
               event.payload
                 ? null
@@ -162,6 +176,22 @@ function App() {
     };
   }, []);
 
+  const currentPositionMs = smtcSnapshot
+    ? Math.min(
+        smtcSnapshot.durationMs > 0 ? smtcSnapshot.durationMs : Number.MAX_SAFE_INTEGER,
+        smtcSnapshot.positionMs +
+          (smtcSnapshot.isPlaying && smtcReceivedAt !== null
+            ? Math.max(0, clockNow - smtcReceivedAt)
+            : 0)
+      )
+    : 0;
+  const progressPercent =
+    smtcSnapshot && smtcSnapshot.durationMs > 0
+      ? Math.min(100, (currentPositionMs / smtcSnapshot.durationMs) * 100)
+      : 0;
+  const spotifyConnected = runtimeInfo?.backend.spotifyAuth === "ready";
+  const controlsDisabled = !spotifyConnected || playerBusy;
+
   return (
     <main className="window-shell">
       <header className="titlebar" data-tauri-drag-region>
@@ -176,20 +206,80 @@ function App() {
       </header>
 
       <section className="welcome">
-        <div className="eyebrow">JALON 4 · WINDOWS MEDIA SESSION</div>
+        <div className="eyebrow">JALON 5 · LECTEUR SPOTIFY</div>
         <h1>Ton espace musical.</h1>
         <p className="subtitle">
-          Détection expérimentale de Spotify via Windows Media Session. Cette lecture des métadonnées
-          est indépendante de l'authentification Spotify.
+          Le lecteur suit la session Spotify exposée par Windows et transmet les commandes
+          de lecture à Spotify via ton compte connecté.
         </p>
 
         <div className="panel-preview">
           <article className="preview-card player-card">
             <div className="card-label">LECTEUR</div>
-            <div className="disc-placeholder">♫</div>
-            <strong>Spotify</strong>
-            <span>Spotify Connect à venir</span>
+            <div className="track-overview">
+              <div className="disc-placeholder" aria-hidden="true">♫</div>
+              <div className="track-copy">
+                <strong>{smtcSnapshot?.title || "Aucun morceau détecté"}</strong>
+                <span>{smtcSnapshot?.artist || "Lance Spotify pour commencer"}</span>
+                {smtcSnapshot?.album && <span className="track-album">{smtcSnapshot.album}</span>}
+              </div>
+            </div>
+
+            <div className="progress-section">
+              <div
+                className="progress-track"
+                role="progressbar"
+                aria-label="Progression du morceau"
+                aria-valuemin={0}
+                aria-valuemax={smtcSnapshot?.durationMs || 0}
+                aria-valuenow={currentPositionMs}
+              >
+                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+              </div>
+              <div className="progress-times">
+                <span>{formatTime(currentPositionMs)}</span>
+                <span>{smtcSnapshot && smtcSnapshot.durationMs > 0 ? formatTime(smtcSnapshot.durationMs) : "--:--"}</span>
+              </div>
+            </div>
+
+            <div className="player-controls" aria-label="Contrôles de lecture">
+              <button
+                className="transport-button"
+                aria-label="Morceau précédent"
+                title="Morceau précédent"
+                disabled={controlsDisabled}
+                onClick={() => void sendPlaybackCommand("spotify_previous_track")}
+              >|◀</button>
+              <button
+                className="transport-button primary"
+                aria-label={smtcSnapshot?.isPlaying ? "Mettre en pause" : "Reprendre la lecture"}
+                title={smtcSnapshot?.isPlaying ? "Pause" : "Lecture"}
+                disabled={controlsDisabled}
+                onClick={() => void sendPlaybackCommand(
+                  smtcSnapshot?.isPlaying ? "spotify_pause_playback" : "spotify_resume_playback"
+                )}
+              >{smtcSnapshot?.isPlaying ? "Ⅱ" : "▶"}</button>
+              <button
+                className="transport-button"
+                aria-label="Morceau suivant"
+                title="Morceau suivant"
+                disabled={controlsDisabled}
+                onClick={() => void sendPlaybackCommand("spotify_next_track")}
+              >▶|</button>
+            </div>
+
+            <div className="player-feedback" aria-live="polite">
+              {playerMessage || (!spotifyConnected
+                ? "Connecte ton compte Spotify pour activer les commandes."
+                : smtcMessage || (smtcSnapshot?.isPlaying ? "En lecture" : "En pause"))}
+            </div>
+            {smtcSnapshot && (
+              <div className="session-meta">
+                Session Windows · {smtcSnapshot.playbackStatus}
+              </div>
+            )}
           </article>
+
           <article className="preview-card lyrics-card">
             <div className="card-label">PAROLES</div>
             <div className="lyrics-lines">
@@ -211,24 +301,8 @@ function App() {
             <button className="secondary-button" onClick={inspectRuntime}>
               Actualiser le statut
             </button>
-            <button className="secondary-button" onClick={detectWindowsMediaSession} disabled={smtcBusy}>
-              {smtcBusy ? "Détection…" : "Tester la détection Windows"}
-            </button>
           </div>
           {authMessage && <p className="runtime-info">{authMessage}</p>}
-          {smtcMessage && <p className="runtime-info">{smtcMessage}</p>}
-          {smtcSnapshot && (
-            <div className="runtime-info">
-              <p><strong>{smtcSnapshot.title || "Titre inconnu"}</strong> — {smtcSnapshot.artist || "Artiste inconnu"}</p>
-              <p>{smtcSnapshot.album || "Album inconnu"}</p>
-              <p>
-                {smtcSnapshot.isPlaying ? "En lecture" : "En pause"} · {formatTime(smtcSnapshot.positionMs)}
-                {" / "}{formatTime(smtcSnapshot.durationMs)}
-              </p>
-              <p>Session Windows : {smtcSnapshot.sourceAppId}</p>
-              <p>État SMTC : {smtcSnapshot.playbackStatus}</p>
-            </div>
-          )}
           {runtimeInfo && (
             <div className="runtime-info">
               <p>
@@ -246,7 +320,7 @@ function App() {
       </section>
 
       <footer>
-        <span>{runtimeInfo?.backend.spotifyAuth === "ready" ? "SPOTIFY CONNECTÉ" : "NON CONNECTÉ"}</span>
+        <span>{spotifyConnected ? "SPOTIFY CONNECTÉ" : "NON CONNECTÉ"}</span>
         <span>Jetons protégés par Windows</span>
       </footer>
     </main>
