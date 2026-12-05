@@ -33,12 +33,16 @@ impl SmtcMonitor {
         let (signal_sender, signal_receiver) = mpsc::sync_channel(1);
         let (startup_sender, startup_receiver) = mpsc::sync_channel(1);
 
+        let worker_signal_sender = signal_sender.clone();
         let worker = thread::Builder::new()
             .name("spotify-smtc-monitor".into())
             .spawn(move || {
-                if let Err(error) =
-                    run_monitor(signal_receiver, on_update, startup_sender)
-                {
+                if let Err(error) = run_monitor(
+                    signal_receiver,
+                    worker_signal_sender,
+                    on_update,
+                    startup_sender,
+                ) {
                     eprintln!("SMTC monitor stopped: {error}");
                 }
             })
@@ -62,8 +66,8 @@ impl SmtcMonitor {
 
     /// Requests an immediate graceful stop and waits for event cleanup.
     pub fn stop(&mut self) {
-        // The channel is bounded and may contain a coalesced Refresh signal.
-        // send() waits for the worker to consume it, then queues Stop.
+        // A full channel can contain only a coalesced Refresh signal.
+        // send() waits until the worker consumes it, then queues Stop.
         let _ = self.signal_sender.send(MonitorSignal::Stop);
 
         if let Some(worker) = self.worker.take() {
@@ -81,6 +85,7 @@ impl Drop for SmtcMonitor {
 #[cfg(windows)]
 fn run_monitor<F>(
     signals: Receiver<MonitorSignal>,
+    event_sender: SyncSender<MonitorSignal>,
     on_update: F,
     startup: SyncSender<Result<(), String>>,
 ) -> Result<(), String>
@@ -88,7 +93,7 @@ where
     F: Fn(Option<PlaybackSnapshot>) + Send + Sync + 'static,
 {
     let mut startup = Some(startup);
-    let result = run_monitor_inner(signals, on_update, &mut startup);
+    let result = run_monitor_inner(signals, event_sender, on_update, &mut startup);
 
     // If initialization failed before the startup acknowledgement,
     // propagate the original error to SmtcMonitor::start().
@@ -104,6 +109,7 @@ where
 #[cfg(windows)]
 fn run_monitor_inner<F>(
     signals: Receiver<MonitorSignal>,
+    event_sender: SyncSender<MonitorSignal>,
     on_update: F,
     startup: &mut Option<SyncSender<Result<(), String>>>,
 ) -> Result<(), String>
@@ -128,20 +134,16 @@ where
         .join()
         .map_err(|error| format!("Windows media session request failed: {error}"))?;
 
-    let (signal_sender, signal_receiver) = mpsc::sync_channel(1);
-
-    let sessions_sender = signal_sender.clone();
+    let sessions_sender = event_sender.clone();
     let sessions_handler = TypedEventHandler::new(move |_, _| {
         signal_refresh(&sessions_sender);
         Ok(())
     });
     let sessions_token = manager
         .SessionsChanged(&sessions_handler)
-        .map_err(|error| {
-            format!("Could not subscribe to Windows session changes: {error}")
-        })?;
+        .map_err(|error| format!("Could not subscribe to Windows session changes: {error}"))?;
 
-    let current_sender = signal_sender.clone();
+    let current_sender = event_sender.clone();
     let current_handler = TypedEventHandler::new(move |_, _| {
         signal_refresh(&current_sender);
         Ok(())
@@ -161,7 +163,7 @@ where
     // Establish the initial Spotify session subscription before reporting
     // successful startup to the caller.
     if let Err(error) =
-        refresh_session_subscription(&manager, &signal_sender, &mut subscribed_session)
+        refresh_session_subscription(&manager, &event_sender, &mut subscribed_session)
     {
         if let Some(subscription) = subscribed_session.take() {
             subscription.unsubscribe();
@@ -175,9 +177,14 @@ where
 
     // start() can now safely return Ok.
     if let Some(sender) = startup.take() {
-        sender
-            .send(Ok(()))
-            .map_err(|_| "SMTC monitor startup receiver was dropped.".to_string())?;
+        if sender.send(Ok(())).is_err() {
+            if let Some(subscription) = subscribed_session.take() {
+                subscription.unsubscribe();
+            }
+            let _ = manager.RemoveCurrentSessionChanged(current_token);
+            let _ = manager.RemoveSessionsChanged(sessions_token);
+            return Err("SMTC monitor startup receiver was dropped.".into());
+        }
     }
 
     // Publish the initial snapshot.
@@ -187,14 +194,14 @@ where
     }
 
     loop {
-        match signal_receiver.recv_timeout(RECONCILIATION_INTERVAL) {
+        match signals.recv_timeout(RECONCILIATION_INTERVAL) {
             Ok(MonitorSignal::Stop) => break,
             Ok(MonitorSignal::Refresh) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
 
         if let Err(error) =
-            refresh_session_subscription(&manager, &signal_sender, &mut subscribed_session)
+            refresh_session_subscription(&manager, &event_sender, &mut subscribed_session)
         {
             eprintln!("SMTC event subscription refresh failed: {error}");
         }
@@ -265,9 +272,7 @@ fn refresh_session_subscription(
             .and_then(|info| info.PlaybackStatus())
             .map_err(|error| format!("Could not read Spotify playback status: {error}"))?;
 
-        if playback_status
-            == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
-        {
+        if playback_status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing {
             playing_session = Some(session);
             break;
         }
@@ -303,9 +308,7 @@ fn refresh_session_subscription(
     });
     let media_token = session
         .MediaPropertiesChanged(&media_handler)
-        .map_err(|error| {
-            format!("Could not subscribe to media-property changes: {error}")
-        })?;
+        .map_err(|error| format!("Could not subscribe to media-property changes: {error}"))?;
 
     let playback_sender = sender.clone();
     let playback_handler = TypedEventHandler::new(move |_, _| {
@@ -378,6 +381,7 @@ impl Drop for ComApartment {
 #[cfg(not(windows))]
 fn run_monitor<F>(
     _signals: Receiver<MonitorSignal>,
+    _event_sender: SyncSender<MonitorSignal>,
     _on_update: F,
     startup: SyncSender<Result<(), String>>,
 ) -> Result<(), String>
